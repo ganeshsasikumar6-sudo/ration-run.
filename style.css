@@ -781,6 +781,14 @@ kbd {
 .secondary-btn:hover {
   border-color: var(--amber);
   color: var(--amber);
+  transform: translateY(-1px);
+}
+
+.secondary-btn:active,
+.icon-btn:active,
+.sound-toggle-btn:active,
+.level-card:active {
+  transform: translateY(1px) scale(0.98);
 }
 
 /* Footer status bar */

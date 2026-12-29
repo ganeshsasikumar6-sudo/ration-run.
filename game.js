@@ -161,7 +161,7 @@
 
   function createSurvivorProfile(index) {
     const template = SURVIVOR_ROSTER[index % SURVIVOR_ROSTER.length];
-    return { ...template, foodReceived: 0, fed: false, rescued: false, status: "HUNGRY" };
+    return { ...template, foodReceived: 0, fed: false, rescued: false, status: "HUNGRY", reactionTimer: 0 };
   }
 
   function getSurvivorStatus(surv) {
@@ -280,6 +280,8 @@
     muted: false,
     volume: loadVolumeSetting(),
 
+    musicTimer: null,
+
     unlock() {
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -288,6 +290,18 @@
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});
       }
+    },
+
+    startMusic() {
+      if (this.musicTimer) return;
+      const notes = [110, 130.81, 146.83, 130.81, 98, 110, 123.47, 110];
+      let step = 0;
+      this.musicTimer = setInterval(() => {
+        if (this.muted || this.volume <= 0 || !this.ctx || state.mode !== GAME_STATE.PLAYING) return;
+        const freq = notes[step % notes.length];
+        step += 1;
+        this.tone({ freq, endFreq: freq * 0.99, duration: 0.9, type: "sine", volume: 0.022 });
+      }, 950);
     },
 
     tone({ freq = 440, endFreq = null, duration = 0.12, type = "square", volume = 0.06 }) {
@@ -319,6 +333,10 @@
 
     med() {
       this.tone({ freq: 420, endFreq: 740, duration: 0.16, type: "sine", volume: 0.09 });
+    },
+
+    distribute() {
+      this.tone({ freq: 480, endFreq: 680, duration: 0.12, type: "sine", volume: 0.08 });
     },
 
     recruit() {
@@ -884,6 +902,7 @@
   function startRun() {
     audio.unlock();
     audio.uiClick();
+    audio.startMusic();
     resetRun();
     const lvl = getActiveLevel();
     setMode(GAME_STATE.PLAYING);
@@ -1212,7 +1231,12 @@
       state.flareTimer = 0.24;
     }
 
-    for (const site of world.survivorSites) site.pulse += dt * 2.8;
+    for (const site of world.survivorSites) {
+      site.pulse += dt * 2.8;
+      if (site.survivor && site.survivor.reactionTimer > 0) {
+        site.survivor.reactionTimer = Math.max(0, site.survivor.reactionTimer - dt);
+      }
+    }
     for (const z of world.hazards) z.pulse += dt * 2.2;
     for (const p of state.pickups) {
       if (p.type !== "food") p.bob += dt * 3.2;
@@ -1476,6 +1500,7 @@
       // Distribute 1 food pack from inventory
       state.foodPacks -= 1;
       surv.foodReceived += 1;
+      surv.reactionTimer = 0.55;
       state.score += Math.round(50 * getActiveLevel().scoreMultiplier);
       emitParticles(site.x, site.y, "#e2a03f", 10, 95);
 
@@ -1498,7 +1523,7 @@
       } else {
         surv.status = "PARTIALLY FED";
         addNotification(site.x, site.y - 26, `PARTIALLY FED (${surv.foodReceived}/${surv.foodRequired})`, "#f5d36c");
-        audio.pickup();
+        audio.distribute();
         setStatus(`${surv.name} is PARTIALLY FED (${surv.foodReceived}/${surv.foodRequired}).`);
       }
 
@@ -2143,7 +2168,10 @@
         ctx.arc(0, 0, ringR, 0, Math.PI * 2);
         ctx.stroke();
 
-        drawSurvivorAvatar(0, 0, site.survivor, 1);
+        const reactScale = site.survivor.reactionTimer > 0
+          ? 1 + Math.sin(site.survivor.reactionTimer * 18) * 0.16
+          : 1;
+        drawSurvivorAvatar(0, 0, site.survivor, reactScale);
 
         // Name + Dynamic Survivor Status Indicator pill
         const surv = site.survivor;
