@@ -87,6 +87,74 @@
     },
   ];
 
+  const SURVIVOR_ROSTER = [
+    {
+      name: "MAYA",
+      role: "Medic",
+      foodRequired: 1,
+      jacketColor: "#d95f4f",
+      skinTone: "#e6b89c",
+      hairColor: "#2d231e",
+      hatStyle: "beanie",
+      hatColor: "#f0f0ea",
+    },
+    {
+      name: "DR. CHEN",
+      role: "Surgeon",
+      foodRequired: 2,
+      jacketColor: "#4fb3c8",
+      skinTone: "#f0cba8",
+      hairColor: "#1f2428",
+      hatStyle: "cap",
+      hatColor: "#2b4d47",
+    },
+    {
+      name: "KAI",
+      role: "Engineer",
+      foodRequired: 2,
+      jacketColor: "#e2a03f",
+      skinTone: "#c68b59",
+      hairColor: "#1b1815",
+      hatStyle: "goggles",
+      hatColor: "#5c4a32",
+    },
+    {
+      name: "ELENA",
+      role: "Scout",
+      foodRequired: 1,
+      jacketColor: "#7ea85a",
+      skinTone: "#f2d2b6",
+      hairColor: "#8a4224",
+      hatStyle: "hood",
+      hatColor: "#4b6944",
+    },
+    {
+      name: "OMAR",
+      role: "Mechanic",
+      foodRequired: 3,
+      jacketColor: "#7c6896",
+      skinTone: "#9e6b43",
+      hairColor: "#181512",
+      hatStyle: "cap",
+      hatColor: "#3a3532",
+    },
+    {
+      name: "ZOE",
+      role: "Botanist",
+      foodRequired: 2,
+      jacketColor: "#d47a9e",
+      skinTone: "#e2b998",
+      hairColor: "#3b2c22",
+      hatStyle: "beanie",
+      hatColor: "#75613b",
+    },
+  ];
+
+  function createSurvivorProfile(index) {
+    const template = SURVIVOR_ROSTER[index % SURVIVOR_ROSTER.length];
+    return { ...template };
+  }
+
   // Deterministic PRNG so ground cracks, rubble, and weeds never flicker
   function mulberry32(seed) {
     let a = seed >>> 0;
@@ -124,6 +192,7 @@
     staminaFill: document.getElementById("staminaFill"),
     dayValue: document.getElementById("dayValue"),
     rescuedValue: document.getElementById("rescuedValue"),
+    foodPacksValue: document.getElementById("foodPacksValue"),
     rationCount: document.getElementById("rationCount"),
     scoreValue: document.getElementById("scoreValue"),
     bestValue: document.getElementById("bestValue"),
@@ -298,10 +367,10 @@
 
     // Survivor shelter locations placed across damaged districts
     const survivorSites = [
-      { id: 0, x: 138, y: 238, name: "SHELTER A", tarpColor: "#3f6a72", active: true, pulse: 0 },
-      { id: 1, x: 438, y: 232, name: "CLINIC BAY", tarpColor: "#75613b", active: true, pulse: 1.4 },
-      { id: 2, x: 194, y: 650, name: "DEPOT YARD", tarpColor: "#4b6944", active: false, pulse: 2.6 },
-      { id: 3, x: 816, y: 658, name: "TOWER LOT", tarpColor: "#6e4e3f", active: false, pulse: 3.9 },
+      { id: 0, x: 138, y: 238, name: "SHELTER A", tarpColor: "#3f6a72", active: true, pulse: 0, survivor: createSurvivorProfile(0) },
+      { id: 1, x: 438, y: 232, name: "CLINIC BAY", tarpColor: "#75613b", active: true, pulse: 1.4, survivor: createSurvivorProfile(1) },
+      { id: 2, x: 194, y: 650, name: "DEPOT YARD", tarpColor: "#4b6944", active: true, pulse: 2.6, survivor: createSurvivorProfile(2) },
+      { id: 3, x: 816, y: 658, name: "TOWER LOT", tarpColor: "#6e4e3f", active: false, pulse: 3.9, survivor: createSurvivorProfile(3) },
     ];
 
     // Toxic / radiation spill zones away from critical choke points
@@ -402,7 +471,9 @@
     score: 0,
     bestScore: loadBestScore(),
     rationsCollected: 0,
+    foodPacks: 1,
     survivorsRescued: 0,
+    nextSurvivorIdx: 4,
     pickupTimer: 0.6,
     survivorTimer: CONFIG.spawn.survivorRespawnDelay,
     droneTimer: CONFIG.spawn.droneInterval,
@@ -625,7 +696,9 @@
     state.dayTimer = 0;
     state.score = 0;
     state.rationsCollected = 0;
+    state.foodPacks = 1;
     state.survivorsRescued = 0;
+    state.nextSurvivorIdx = 4;
     state.pickupTimer = 1.4;
     state.survivorTimer = CONFIG.spawn.survivorRespawnDelay;
     state.droneTimer = CONFIG.spawn.droneInterval;
@@ -643,7 +716,8 @@
 
     // Reset survivor camp signals according to selected level
     world.survivorSites.forEach((site, idx) => {
-      site.active = idx < lvl.maxActiveSurvivors;
+      site.active = idx < Math.max(2, lvl.maxActiveSurvivors);
+      site.survivor = createSurvivorProfile(idx);
     });
 
     seedInitialPickups();
@@ -762,6 +836,7 @@
     ui.staminaFill.style.width = `${Math.max(0, (p.stamina / CONFIG.player.maxStamina) * 100)}%`;
     ui.dayValue.textContent = String(state.day).padStart(2, "0");
     ui.rescuedValue.textContent = String(state.survivorsRescued);
+    ui.foodPacksValue.textContent = String(state.foodPacks);
     ui.rationCount.textContent = String(state.rationsCollected);
     ui.scoreValue.textContent = String(Math.floor(state.score)).padStart(4, "0");
     ui.bestValue.textContent = String(state.bestScore).padStart(4, "0");
@@ -1099,8 +1174,9 @@
         const idle = world.survivorSites.filter((s) => !s.active);
         if (idle.length > 0) {
           const pick = idle[Math.floor(Math.random() * idle.length)];
+          pick.survivor = createSurvivorProfile(state.nextSurvivorIdx++);
           pick.active = true;
-          setStatus(`SOS SIGNAL — Survivor spotted at ${pick.name}.`);
+          setStatus(`SOS SIGNAL — ${pick.survivor.name} (${pick.survivor.foodRequired} Food) spotted at ${pick.name}.`);
         }
         state.survivorTimer = CONFIG.spawn.survivorRespawnDelay;
       }
@@ -1128,10 +1204,11 @@
         if (item.type === "food") {
           p.ration = Math.min(CONFIG.player.maxRation, p.ration + 28);
           state.rationsCollected += 1;
+          state.foodPacks += 1;
           state.score += Math.round(75 * getActiveLevel().scoreMultiplier);
           emitParticles(item.x, item.y, "#e2a03f", 12, 120);
           audio.pickup();
-          setStatus("Food supply secured (+28 RAT, +75 SCORE).");
+          setStatus(`Food supply secured (+1 PACK, +28 RAT). Carrying ${state.foodPacks} pack(s).`);
         } else if (item.type === "water") {
           p.ration = Math.min(CONFIG.player.maxRation, p.ration + 16);
           p.stamina = Math.min(CONFIG.player.maxStamina, p.stamina + 45);
@@ -1154,17 +1231,27 @@
   function updateSurvivorSitesAndRescue() {
     const p = state.player;
 
-    // Recruit waiting survivors from shelter locations
+    // Recruit waiting survivors from shelter locations when food requirement is met
     for (const site of world.survivorSites) {
-      if (!site.active) continue;
+      if (!site.active || !site.survivor) continue;
       const dist = Math.hypot(p.x - site.x, p.y - site.y);
-      if (dist <= 38 && state.escorts.length < CONFIG.player.maxEscort) {
+      if (dist <= 38) {
+        if (state.escorts.length >= CONFIG.player.maxEscort) {
+          setStatus(`Escort full (${CONFIG.player.maxEscort}/${CONFIG.player.maxEscort}) — deliver survivors to the Rescue Zone first!`);
+          continue;
+        }
+        const need = site.survivor.foodRequired;
+        if (state.foodPacks < need) {
+          setStatus(`${site.survivor.name} needs ${need} Food Pack${need > 1 ? "s" : ""} (you have ${state.foodPacks}).`);
+          continue;
+        }
+        state.foodPacks -= need;
         site.active = false;
-        state.escorts.push({ x: site.x, y: site.y, color: site.tarpColor });
-        state.score += 80;
-        emitParticles(site.x, site.y, "#f5d36c", 14, 110);
+        state.escorts.push({ x: site.x, y: site.y, survivor: site.survivor });
+        state.score += Math.round((60 + need * 40) * getActiveLevel().scoreMultiplier);
+        emitParticles(site.x, site.y, site.survivor.jacketColor, 14, 110);
         audio.recruit();
-        setStatus(`Survivor joined (${state.escorts.length}/${CONFIG.player.maxEscort}). Escort to the Rescue Zone!`);
+        setStatus(`Fed & recruited ${site.survivor.name} (-${need} PACK). Escort to the Rescue Zone!`);
       }
     }
 
@@ -1589,6 +1676,52 @@
     }
   }
 
+  function drawSurvivorAvatar(x, y, survivor, scale = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+
+    // Jacket / body
+    ctx.fillStyle = survivor.jacketColor;
+    ctx.strokeStyle = "#181a14";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, 0, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Head
+    ctx.fillStyle = survivor.skinTone;
+    ctx.beginPath();
+    ctx.arc(0, -1, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Distinct headwear / hair style
+    ctx.fillStyle = survivor.hatColor;
+    if (survivor.hatStyle === "beanie") {
+      ctx.beginPath();
+      ctx.arc(0, -3.5, 5.5, Math.PI, 0);
+      ctx.fill();
+    } else if (survivor.hatStyle === "cap") {
+      ctx.beginPath();
+      ctx.arc(0, -3, 5.5, Math.PI, 0);
+      ctx.fill();
+      ctx.fillRect(0, -4, 7, 2.5);
+    } else if (survivor.hatStyle === "goggles") {
+      ctx.fillStyle = "#4fb3c8";
+      ctx.fillRect(-4.5, -3.5, 4, 2.5);
+      ctx.fillRect(0.5, -3.5, 4, 2.5);
+    } else if (survivor.hatStyle === "hood") {
+      ctx.beginPath();
+      ctx.arc(0, -1, 7.2, Math.PI * 0.85, Math.PI * 2.15);
+      ctx.strokeStyle = survivor.hatColor;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   function drawSurvivorSites() {
     for (const site of world.survivorSites) {
       ctx.save();
@@ -1621,8 +1754,8 @@
       ctx.arc(20, 14, 3.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Active waiting survivor & pulsing SOS ring
-      if (site.active) {
+      // Active waiting survivor & pulsing SOS ring + unique food requirement badge
+      if (site.active && site.survivor) {
         const ringR = 22 + (site.pulse % 1) * 18;
         const ringAlpha = Math.max(0, 1 - (site.pulse % 1));
         ctx.strokeStyle = `rgba(245, 211, 108, ${ringAlpha * 0.75})`;
@@ -1631,27 +1764,24 @@
         ctx.arc(0, 0, ringR, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Survivor icon
-        ctx.fillStyle = "#f5d36c";
-        ctx.strokeStyle = "#1b1d17";
-        ctx.lineWidth = 2;
+        drawSurvivorAvatar(0, 0, site.survivor, 1);
+
+        // Name + Food Requirement pill
+        const canFeed = state.foodPacks >= site.survivor.foodRequired;
+        const label = `${site.survivor.name} · ${site.survivor.foodRequired}F`;
+        ctx.fillStyle = "rgba(16, 18, 13, 0.9)";
+        ctx.strokeStyle = canFeed ? "#67c46f" : "#e2a03f";
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(0, 0, 9, 0, Math.PI * 2);
+        ctx.roundRect(-34, -36, 68, 16, 3);
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = "#1b1d17";
-        ctx.font = "800 9px ui-monospace, Consolas, monospace";
+        ctx.fillStyle = canFeed ? "#8ef2b8" : "#f5d36c";
+        ctx.font = "700 9px ui-monospace, Consolas, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("!", 0, 0.5);
-
-        // Floating SOS pill
-        ctx.fillStyle = "rgba(20, 22, 16, 0.85)";
-        ctx.fillRect(-20, -34, 40, 14);
-        ctx.fillStyle = "#f5d36c";
-        ctx.font = "700 9px ui-monospace, Consolas, monospace";
-        ctx.fillText("SOS", 0, -27);
+        ctx.fillText(label, 0, -28);
       }
 
       // Shelter name tag
@@ -1747,13 +1877,7 @@
       ctx.ellipse(0, 10, 9, 4, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = "#f5d36c";
-      ctx.strokeStyle = "#1a1c15";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      drawSurvivorAvatar(0, 0, e.survivor, 0.92);
 
       ctx.restore();
     }
