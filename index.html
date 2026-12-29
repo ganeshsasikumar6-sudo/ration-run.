@@ -66,30 +66,112 @@
           Your browser does not support HTML5 Canvas.
         </canvas>
 
-        <!-- Title / Start Overlay -->
-        <div class="overlay" id="titleOverlay">
-          <div class="panel">
-            <p class="eyebrow">SECTOR G0166 // SURVIVAL PROTOCOL</p>
-            <h1 class="title">RATION RUN</h1>
-            <p class="subtitle">
-              Navigate damaged city blocks and abandoned roads, scavenge food supplies,
-              locate stranded survivors, and escort them to the Rescue Zone.
-            </p>
-            <div class="legend" aria-label="Controls and pickups">
-              <span><kbd>WASD</kbd> / <kbd>ARROWS</kbd> Move</span>
-              <span><kbd>SHIFT</kbd> Sprint</span>
-              <span><kbd>P</kbd> Pause</span>
-              <span><kbd>M</kbd> Mute</span>
+        <!-- Main Menu / Title Overlay -->
+        <div class="overlay menu-overlay" id="titleOverlay">
+          <div class="panel menu-panel">
+            <div class="menu-header">
+              <span class="badge-pill">SECTOR G0166 // SURVIVAL PROTOCOL</span>
+              <h1 class="title menu-title">RATION RUN</h1>
+              <p class="subtitle menu-subtitle">
+                Scavenge food supplies, locate stranded survivors, and reach the Rescue Zone.
+              </p>
             </div>
-            <div class="item-key">
-              <span><i class="dot ration-dot"></i> Food Supply</span>
-              <span><i class="dot water-dot"></i> Water</span>
-              <span><i class="dot med-dot"></i> Medkit</span>
-              <span><i class="dot survivor-dot"></i> Survivor</span>
-              <span><i class="dot rescue-dot"></i> Rescue Zone</span>
-              <span><i class="dot hazard-dot"></i> Patrol Drone</span>
+
+            <!-- Level Selection -->
+            <div class="menu-section" aria-label="Level selection">
+              <div class="section-label">SELECT SECTOR</div>
+              <div class="level-grid" role="radiogroup" aria-label="Choose difficulty level">
+                <button type="button" class="level-card active" data-level="0" role="radio" aria-checked="true">
+                  <span class="level-num">LVL 01</span>
+                  <strong class="level-name">OUTSKIRTS</strong>
+                  <span class="level-meta">EASY · 2 DRONES</span>
+                </button>
+                <button type="button" class="level-card" data-level="1" role="radio" aria-checked="false">
+                  <span class="level-num">LVL 02</span>
+                  <strong class="level-name">DOWNTOWN</strong>
+                  <span class="level-meta">NORMAL · 3 DRONES</span>
+                </button>
+                <button type="button" class="level-card" data-level="2" role="radio" aria-checked="false">
+                  <span class="level-num">LVL 03</span>
+                  <strong class="level-name">BLACKOUT</strong>
+                  <span class="level-meta">HARD · 4 DRONES</span>
+                </button>
+              </div>
             </div>
-            <button type="button" class="primary-btn" id="startBtn">BEGIN RUN</button>
+
+            <!-- Primary Menu Actions -->
+            <div class="menu-actions">
+              <button type="button" class="primary-btn menu-play-btn" id="startBtn">
+                <span class="btn-icon" aria-hidden="true">▶</span> PLAY
+              </button>
+              <button type="button" class="secondary-btn menu-inst-btn" id="instructionsBtn">
+                INSTRUCTIONS
+              </button>
+            </div>
+
+            <!-- Sound Controls -->
+            <div class="sound-panel" aria-label="Sound controls">
+              <button type="button" class="sound-toggle-btn" id="menuSoundBtn" aria-pressed="false">
+                <span id="menuSoundIcon" aria-hidden="true">🔊</span>
+                <span id="menuSoundLabel">SFX ON</span>
+              </button>
+              <div class="volume-control">
+                <label for="volumeSlider" class="volume-label">VOLUME</label>
+                <input
+                  type="range"
+                  id="volumeSlider"
+                  class="volume-slider"
+                  min="0"
+                  max="100"
+                  value="70"
+                  aria-label="Master sound volume"
+                />
+                <span class="volume-value" id="volumeValue">70%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Instructions Modal Overlay -->
+        <div class="overlay hidden" id="instructionsOverlay">
+          <div class="panel instructions-panel">
+            <p class="eyebrow">FIELD MANUAL // G0166</p>
+            <h2 class="title-sm">INSTRUCTIONS</h2>
+
+            <div class="inst-grid">
+              <div class="inst-card">
+                <h3>CONTROLS</h3>
+                <ul>
+                  <li><kbd>WASD</kbd> / <kbd>ARROWS</kbd> — Move courier</li>
+                  <li><kbd>SHIFT</kbd> — Sprint (uses stamina)</li>
+                  <li><kbd>P</kbd> / <kbd>ESC</kbd> — Pause / Resume</li>
+                  <li><kbd>M</kbd> — Toggle sound mute</li>
+                  <li><kbd>R</kbd> — Quick restart</li>
+                </ul>
+              </div>
+              <div class="inst-card">
+                <h3>OBJECTIVE</h3>
+                <p>
+                  Survive across the damaged district by scavenging food supplies,
+                  recruiting stranded survivors from <strong>SOS</strong> camps, and escorting
+                  them into the green <strong>RESCUE ZONE</strong> helipad.
+                </p>
+              </div>
+            </div>
+
+            <div class="item-key inst-key">
+              <span><i class="dot ration-dot"></i> Food (+RAT, +75)</span>
+              <span><i class="dot water-dot"></i> Water (+STM, +45)</span>
+              <span><i class="dot med-dot"></i> Medkit (+HP, +60)</span>
+              <span><i class="dot survivor-dot"></i> Survivor (Escort)</span>
+              <span><i class="dot rescue-dot"></i> Rescue Zone (+250/ea)</span>
+              <span><i class="dot hazard-dot"></i> Patrol Drone (Avoid)</span>
+            </div>
+
+            <div class="btn-row">
+              <button type="button" class="primary-btn" id="closeInstructionsBtn">BACK</button>
+              <button type="button" class="secondary-btn" id="instPlayBtn">PLAY NOW</button>
+            </div>
           </div>
         </div>
 
@@ -101,6 +183,7 @@
             <div class="btn-row">
               <button type="button" class="primary-btn" id="resumeBtn">RESUME</button>
               <button type="button" class="secondary-btn" id="pauseRestartBtn">RESTART</button>
+              <button type="button" class="secondary-btn" id="pauseMenuBtn">MENU</button>
             </div>
           </div>
         </div>
@@ -117,14 +200,17 @@
               <div><span>DAYS</span><strong id="finalDays">1</strong></div>
               <div><span>RATIONS</span><strong id="finalRations">0</strong></div>
             </div>
-            <button type="button" class="primary-btn" id="restartBtn">DEPLOY AGAIN</button>
+            <div class="btn-row">
+              <button type="button" class="primary-btn" id="restartBtn">DEPLOY AGAIN</button>
+              <button type="button" class="secondary-btn" id="gameOverMenuBtn">MENU</button>
+            </div>
           </div>
         </div>
       </div>
 
       <!-- Compact footer status bar -->
       <footer class="status-bar">
-        <span id="statusMessage">STANDBY — Press BEGIN RUN or SPACE to deploy.</span>
+        <span id="statusMessage">STANDBY — Select a sector and press PLAY or SPACE to deploy.</span>
         <span class="status-hint">SINGLE-SCREEN CANVAS // 1280×720 HD</span>
       </footer>
     </section>

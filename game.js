@@ -48,10 +48,44 @@
 
   const GAME_STATE = {
     TITLE: "TITLE",
+    INSTRUCTIONS: "INSTRUCTIONS",
     PLAYING: "PLAYING",
     PAUSED: "PAUSED",
     GAME_OVER: "GAME_OVER",
   };
+
+  const LEVELS = [
+    {
+      id: 0,
+      code: "LVL 01",
+      name: "OUTSKIRTS",
+      startDrones: 2,
+      droneSpeedScale: 1.0,
+      rationDrainScale: 1.0,
+      maxActiveSurvivors: 2,
+      scoreMultiplier: 1.0,
+    },
+    {
+      id: 1,
+      code: "LVL 02",
+      name: "DOWNTOWN",
+      startDrones: 3,
+      droneSpeedScale: 1.18,
+      rationDrainScale: 1.18,
+      maxActiveSurvivors: 2,
+      scoreMultiplier: 1.25,
+    },
+    {
+      id: 2,
+      code: "LVL 03",
+      name: "BLACKOUT",
+      startDrones: 4,
+      droneSpeedScale: 1.35,
+      rationDrainScale: 1.35,
+      maxActiveSurvivors: 3,
+      scoreMultiplier: 1.5,
+    },
+  ];
 
   // Deterministic PRNG so ground cracks, rubble, and weeds never flicker
   function mulberry32(seed) {
@@ -98,13 +132,26 @@
     pauseBtn: document.getElementById("pauseBtn"),
 
     titleOverlay: document.getElementById("titleOverlay"),
+    instructionsOverlay: document.getElementById("instructionsOverlay"),
     pauseOverlay: document.getElementById("pauseOverlay"),
     gameOverOverlay: document.getElementById("gameOverOverlay"),
 
     startBtn: document.getElementById("startBtn"),
+    instructionsBtn: document.getElementById("instructionsBtn"),
+    closeInstructionsBtn: document.getElementById("closeInstructionsBtn"),
+    instPlayBtn: document.getElementById("instPlayBtn"),
     resumeBtn: document.getElementById("resumeBtn"),
     pauseRestartBtn: document.getElementById("pauseRestartBtn"),
+    pauseMenuBtn: document.getElementById("pauseMenuBtn"),
     restartBtn: document.getElementById("restartBtn"),
+    gameOverMenuBtn: document.getElementById("gameOverMenuBtn"),
+
+    menuSoundBtn: document.getElementById("menuSoundBtn"),
+    menuSoundIcon: document.getElementById("menuSoundIcon"),
+    menuSoundLabel: document.getElementById("menuSoundLabel"),
+    volumeSlider: document.getElementById("volumeSlider"),
+    volumeValue: document.getElementById("volumeValue"),
+    levelCards: Array.from(document.querySelectorAll(".level-card")),
 
     deathReason: document.getElementById("deathReason"),
     finalScore: document.getElementById("finalScore"),
@@ -119,6 +166,7 @@
   const audio = {
     ctx: null,
     muted: false,
+    volume: loadVolumeSetting(),
 
     unlock() {
       if (!this.ctx) {
@@ -131,21 +179,26 @@
     },
 
     tone({ freq = 440, endFreq = null, duration = 0.12, type = "square", volume = 0.06 }) {
-      if (this.muted || !this.ctx) return;
+      if (this.muted || this.volume <= 0 || !this.ctx) return;
       const now = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
+      const finalVolume = Math.max(0.0001, volume * this.volume * 1.4);
       osc.type = type;
       osc.frequency.setValueAtTime(freq, now);
       if (endFreq !== null) {
         osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
       }
-      gain.gain.setValueAtTime(volume, now);
+      gain.gain.setValueAtTime(finalVolume, now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       osc.connect(gain);
       gain.connect(this.ctx.destination);
       osc.start(now);
       osc.stop(now + duration);
+    },
+
+    uiClick() {
+      this.tone({ freq: 560, endFreq: 720, duration: 0.06, type: "triangle", volume: 0.05 });
     },
 
     pickup() {
@@ -342,6 +395,7 @@
 
   const state = {
     mode: GAME_STATE.TITLE,
+    levelIndex: 0,
     elapsed: 0,
     day: 1,
     dayTimer: 0,
@@ -416,6 +470,28 @@
     }
   }
 
+  function loadVolumeSetting() {
+    try {
+      const saved = Number(localStorage.getItem("g0166_ration_run_volume_v1"));
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 1) return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return 0.7;
+  }
+
+  function saveVolumeSetting(value) {
+    try {
+      localStorage.setItem("g0166_ration_run_volume_v1", String(value));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function getActiveLevel() {
+    return LEVELS[state.levelIndex] || LEVELS[0];
+  }
+
   // ---------------------------------------------------------------------------
   // 7. ENTITY SPAWNING & PARTICLES
   // ---------------------------------------------------------------------------
@@ -487,9 +563,10 @@
     );
     if (state.drones.length >= maxDrones) return;
 
+    const lvl = getActiveLevel();
     const pos = findSafePoint(26, 260);
     const angle = Math.random() * Math.PI * 2;
-    const baseSpeed = 88 + state.day * 10 + Math.random() * 24;
+    const baseSpeed = (88 + state.day * 10 + Math.random() * 24) * lvl.droneSpeedScale;
     state.drones.push({
       x: pos.x,
       y: pos.y,
@@ -558,27 +635,78 @@
     state.drones = [];
     state.particles = [];
 
-    // Reset survivor camp signals
+    const lvl = getActiveLevel();
+
+    // Reset survivor camp signals according to selected level
     world.survivorSites.forEach((site, idx) => {
-      site.active = idx < 2;
+      site.active = idx < lvl.maxActiveSurvivors;
     });
 
     seedInitialPickups();
-    // Place two initial patrol drones along outer avenues
-    state.drones.push(
-      { x: 910, y: 344, vx: -86, vy: 22, speed: 94, radius: 14, scanAngle: Math.PI, alertLevel: 0 },
-      { x: 276, y: 500, vx: 18, vy: -88, speed: 94, radius: 14, scanAngle: -Math.PI * 0.5, alertLevel: 0 }
-    );
+    // Place starting patrol drones based on selected level
+    const presetDrones = [
+      { x: 910, y: 344, vx: -86, vy: 22, scanAngle: Math.PI },
+      { x: 276, y: 500, vx: 18, vy: -88, scanAngle: -Math.PI * 0.5 },
+      { x: 604, y: 120, vx: 22, vy: 86, scanAngle: Math.PI * 0.5 },
+      { x: 1096, y: 632, vx: -84, vy: -20, scanAngle: Math.PI },
+    ];
+    for (let i = 0; i < lvl.startDrones; i++) {
+      const pd = presetDrones[i % presetDrones.length];
+      const baseSpeed = 94 * lvl.droneSpeedScale;
+      state.drones.push({
+        x: pd.x,
+        y: pd.y,
+        vx: pd.vx * lvl.droneSpeedScale,
+        vy: pd.vy * lvl.droneSpeedScale,
+        speed: baseSpeed,
+        radius: 14,
+        scanAngle: pd.scanAngle,
+        alertLevel: 0,
+      });
+    }
 
     syncHud();
   }
 
   function startRun() {
     audio.unlock();
+    audio.uiClick();
     resetRun();
+    const lvl = getActiveLevel();
     setMode(GAME_STATE.PLAYING);
-    setStatus("ACTIVE — Gather food supplies & escort survivors to the green EVAC Rescue Zone.");
+    setStatus(`${lvl.code} ${lvl.name} — Gather food supplies & escort survivors to the Rescue Zone.`);
     canvas.focus();
+  }
+
+  function openMainMenu() {
+    audio.unlock();
+    audio.uiClick();
+    resetRun();
+    const lvl = getActiveLevel();
+    setMode(GAME_STATE.TITLE);
+    setStatus(`STANDBY — ${lvl.code} ${lvl.name} selected. Click PLAY to deploy.`);
+  }
+
+  function openInstructions() {
+    audio.unlock();
+    audio.uiClick();
+    setMode(GAME_STATE.INSTRUCTIONS);
+    setStatus("FIELD MANUAL — Review controls, supplies, and Rescue Zone rules.");
+  }
+
+  function selectLevel(index) {
+    if (index < 0 || index >= LEVELS.length) return;
+    audio.unlock();
+    state.levelIndex = index;
+    ui.levelCards.forEach((card) => {
+      const active = Number(card.dataset.level) === index;
+      card.classList.toggle("active", active);
+      card.setAttribute("aria-checked", String(active));
+    });
+    const lvl = getActiveLevel();
+    resetRun();
+    audio.uiClick();
+    setStatus(`SELECTED — ${lvl.code}: ${lvl.name} (${lvl.startDrones} patrol drones, ${lvl.scoreMultiplier}× score).`);
   }
 
   function togglePause() {
@@ -612,6 +740,7 @@
   function setMode(nextMode) {
     state.mode = nextMode;
     ui.titleOverlay.classList.toggle("hidden", nextMode !== GAME_STATE.TITLE);
+    ui.instructionsOverlay.classList.toggle("hidden", nextMode !== GAME_STATE.INSTRUCTIONS);
     ui.pauseOverlay.classList.toggle("hidden", nextMode !== GAME_STATE.PAUSED);
     ui.gameOverOverlay.classList.toggle("hidden", nextMode !== GAME_STATE.GAME_OVER);
     ui.pauseBtn.textContent = nextMode === GAME_STATE.PAUSED ? "▶" : "II";
@@ -651,7 +780,9 @@
     }
 
     if (e.code === "KeyP" || e.code === "Escape") {
-      if (state.mode === GAME_STATE.PLAYING || state.mode === GAME_STATE.PAUSED) {
+      if (state.mode === GAME_STATE.INSTRUCTIONS) {
+        openMainMenu();
+      } else if (state.mode === GAME_STATE.PLAYING || state.mode === GAME_STATE.PAUSED) {
         togglePause();
       }
       return;
@@ -672,18 +803,56 @@
   window.addEventListener("keyup", (e) => keys.delete(e.code));
   window.addEventListener("blur", () => keys.clear());
 
+  function syncSoundUi() {
+    const percent = Math.round(audio.volume * 100);
+    const muted = audio.muted || percent === 0;
+    ui.soundBtn.classList.toggle("muted", muted);
+    ui.soundBtn.textContent = muted ? "OFF" : "SFX";
+    ui.menuSoundBtn.classList.toggle("muted", muted);
+    ui.menuSoundBtn.setAttribute("aria-pressed", String(muted));
+    ui.menuSoundIcon.textContent = muted ? "🔇" : percent < 45 ? "🔉" : "🔊";
+    ui.menuSoundLabel.textContent = muted ? "MUTED" : "SFX ON";
+    ui.volumeSlider.value = String(percent);
+    ui.volumeValue.textContent = `${percent}%`;
+  }
+
   function toggleMute() {
+    audio.unlock();
     audio.muted = !audio.muted;
-    ui.soundBtn.classList.toggle("muted", audio.muted);
-    ui.soundBtn.textContent = audio.muted ? "OFF" : "SFX";
+    if (!audio.muted && audio.volume === 0) {
+      audio.volume = 0.5;
+      saveVolumeSetting(audio.volume);
+    }
+    syncSoundUi();
+    if (!audio.muted) audio.uiClick();
+  }
+
+  function setVolume(rawPercent) {
+    audio.unlock();
+    const pct = Math.max(0, Math.min(100, Number(rawPercent) || 0));
+    audio.volume = pct / 100;
+    if (pct > 0 && audio.muted) audio.muted = false;
+    saveVolumeSetting(audio.volume);
+    syncSoundUi();
   }
 
   ui.startBtn.addEventListener("click", startRun);
+  ui.instructionsBtn.addEventListener("click", openInstructions);
+  ui.closeInstructionsBtn.addEventListener("click", openMainMenu);
+  ui.instPlayBtn.addEventListener("click", startRun);
   ui.resumeBtn.addEventListener("click", togglePause);
   ui.pauseRestartBtn.addEventListener("click", startRun);
+  ui.pauseMenuBtn.addEventListener("click", openMainMenu);
   ui.restartBtn.addEventListener("click", startRun);
+  ui.gameOverMenuBtn.addEventListener("click", openMainMenu);
   ui.pauseBtn.addEventListener("click", togglePause);
   ui.soundBtn.addEventListener("click", toggleMute);
+  ui.menuSoundBtn.addEventListener("click", toggleMute);
+  ui.volumeSlider.addEventListener("input", (e) => setVolume(e.target.value));
+  ui.volumeSlider.addEventListener("change", () => audio.uiClick());
+  ui.levelCards.forEach((card) => {
+    card.addEventListener("click", () => selectLevel(Number(card.dataset.level)));
+  });
 
   // ---------------------------------------------------------------------------
   // 10. COLLISION HELPERS
@@ -790,7 +959,7 @@
     if (state.mode !== GAME_STATE.PLAYING) return;
 
     state.elapsed += dt;
-    state.score += dt * (3 + state.day);
+    state.score += dt * (3 + state.day) * getActiveLevel().scoreMultiplier;
 
     state.dayTimer += dt;
     if (state.dayTimer >= CONFIG.dayDuration) {
@@ -858,7 +1027,8 @@
       p.stamina = Math.min(CONFIG.player.maxStamina, p.stamina + CONFIG.player.staminaRegenPerSec * dt);
     }
 
-    const drainScale = 1 + (state.day - 1) * 0.06;
+    const lvl = getActiveLevel();
+    const drainScale = (1 + (state.day - 1) * 0.06) * lvl.rationDrainScale;
     p.ration = Math.max(0, p.ration - CONFIG.player.rationDrainPerSec * drainScale * dt);
     if (p.ration <= 0) {
       p.hp = Math.max(0, p.hp - CONFIG.player.starvationHpDrainPerSec * dt);
@@ -899,7 +1069,7 @@
     }
 
     const activeCount = world.survivorSites.filter((s) => s.active).length;
-    if (activeCount < CONFIG.spawn.maxActiveSurvivors) {
+    if (activeCount < getActiveLevel().maxActiveSurvivors) {
       state.survivorTimer -= dt;
       if (state.survivorTimer <= 0) {
         const idle = world.survivorSites.filter((s) => !s.active);
@@ -934,7 +1104,7 @@
         if (item.type === "food") {
           p.ration = Math.min(CONFIG.player.maxRation, p.ration + 28);
           state.rationsCollected += 1;
-          state.score += 75;
+          state.score += Math.round(75 * getActiveLevel().scoreMultiplier);
           emitParticles(item.x, item.y, "#e2a03f", 12, 120);
           audio.pickup();
           setStatus("Food supply secured (+28 RAT, +75 SCORE).");
@@ -981,7 +1151,7 @@
       const count = state.escorts.length;
       state.escorts.length = 0;
       state.survivorsRescued += count;
-      state.score += count * 250;
+      state.score += Math.round(count * 250 * getActiveLevel().scoreMultiplier);
       p.hp = Math.min(CONFIG.player.maxHp, p.hp + count * 12);
       p.ration = Math.min(CONFIG.player.maxRation, p.ration + count * 16);
       emitParticles(rz.cx, rz.cy, "#52d18a", 24, 180);
@@ -1694,7 +1864,7 @@
     ctx.font = "700 10px ui-monospace, Consolas, monospace";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText("SECTOR G0166 // POST-DISASTER DISTRICT MAP", m + 6, h - m * 0.5);
+    ctx.fillText(`SECTOR G0166 // ${getActiveLevel().code} ${getActiveLevel().name}`, m + 6, h - m * 0.5);
 
     ctx.textAlign = "right";
     ctx.fillText(`ESCORTING: ${state.escorts.length}/${CONFIG.player.maxEscort}`, w - m - 6, h - m * 0.5);
@@ -1725,6 +1895,7 @@
     requestAnimationFrame(frame);
   }
 
+  syncSoundUi();
   resetRun();
   setMode(GAME_STATE.TITLE);
   requestAnimationFrame(frame);
