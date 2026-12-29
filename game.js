@@ -153,7 +153,20 @@
 
   function createSurvivorProfile(index) {
     const template = SURVIVOR_ROSTER[index % SURVIVOR_ROSTER.length];
-    return { ...template, foodReceived: 0, fed: false };
+    return { ...template, foodReceived: 0, fed: false, rescued: false, status: "HUNGRY" };
+  }
+
+  function getSurvivorStatus(surv) {
+    if (surv.rescued) {
+      return { label: "RESCUED", color: "#52d18a", border: "#8ef2b8" };
+    }
+    if (surv.fed || surv.foodReceived >= surv.foodRequired) {
+      return { label: "FULLY FED", color: "#8ef2b8", border: "#67c46f" };
+    }
+    if (surv.foodReceived > 0) {
+      return { label: "PARTIALLY FED", color: "#f5d36c", border: "#e2a03f" };
+    }
+    return { label: "HUNGRY", color: "#ff8c7a", border: "#d9534f" };
   }
 
   const FOOD_TYPES = [
@@ -1270,6 +1283,7 @@
 
       if (surv.foodReceived >= surv.foodRequired) {
         surv.fed = true;
+        surv.status = "FULLY FED";
         if (state.escorts.length < CONFIG.player.maxEscort) {
           site.active = false;
           state.escorts.push({ x: site.x, y: site.y, survivor: surv });
@@ -1284,9 +1298,10 @@
           setStatus(`${surv.name} is fed (${surv.foodReceived}/${surv.foodRequired})! Deliver current escorts to Rescue Zone first.`);
         }
       } else {
-        addNotification(site.x, site.y - 26, `FED ${surv.foodReceived}/${surv.foodRequired}`, "#f5d36c");
+        surv.status = "PARTIALLY FED";
+        addNotification(site.x, site.y - 26, `PARTIALLY FED (${surv.foodReceived}/${surv.foodRequired})`, "#f5d36c");
         audio.pickup();
-        setStatus(`Distributed 1 food pack to ${surv.name} (${surv.foodReceived}/${surv.foodRequired}).`);
+        setStatus(`${surv.name} is PARTIALLY FED (${surv.foodReceived}/${surv.foodRequired}).`);
       }
 
       syncHud();
@@ -1410,6 +1425,12 @@
     const distToZone = Math.hypot(p.x - rz.cx, p.y - rz.cy);
     if (state.escorts.length > 0 && distToZone <= rz.triggerRadius) {
       const count = state.escorts.length;
+      for (const e of state.escorts) {
+        if (e.survivor) {
+          e.survivor.rescued = true;
+          e.survivor.status = "RESCUED";
+        }
+      }
       state.escorts.length = 0;
       state.survivorsRescued += count;
       state.score += Math.round(count * 250 * getActiveLevel().scoreMultiplier);
@@ -1917,24 +1938,23 @@
 
         drawSurvivorAvatar(0, 0, site.survivor, 1);
 
-        // Name + Food Distribution Progress pill
+        // Name + Dynamic Survivor Status Indicator pill
         const surv = site.survivor;
+        const st = getSurvivorStatus(surv);
         const sufficient = surv.fed || surv.foodReceived >= surv.foodRequired;
         const canFeed = state.foodPacks > 0;
-        const label = sufficient
-          ? `${surv.name} · FED`
-          : `${surv.name} · ${surv.foodReceived}/${surv.foodRequired}F`;
+        const label = `${surv.name} · ${st.label} (${surv.foodReceived}/${surv.foodRequired})`;
 
-        ctx.fillStyle = "rgba(16, 18, 13, 0.9)";
-        ctx.strokeStyle = sufficient ? "#8ef2b8" : canFeed ? "#67c46f" : "#e2a03f";
+        ctx.fillStyle = "rgba(16, 18, 13, 0.92)";
+        ctx.strokeStyle = st.border;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.roundRect(-38, -36, 76, 16, 3);
+        ctx.roundRect(-62, -36, 124, 16, 3);
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = sufficient ? "#8ef2b8" : canFeed ? "#a6f2b2" : "#f5d36c";
-        ctx.font = "700 9px ui-monospace, Consolas, monospace";
+        ctx.fillStyle = st.color;
+        ctx.font = "700 8.5px ui-monospace, Consolas, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(label, 0, -28);
