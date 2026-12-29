@@ -434,6 +434,10 @@
       stamina: CONFIG.player.maxStamina,
       invulnTimer: 0,
       sprinting: false,
+      animState: "idle",
+      animTime: 0,
+      idleTime: 0,
+      stepDustTimer: 0,
       trail: [],
     };
   }
@@ -956,7 +960,10 @@
     for (const p of state.pickups) p.bob += dt * 3.2;
     updateParticles(dt);
 
-    if (state.mode !== GAME_STATE.PLAYING) return;
+    if (state.mode !== GAME_STATE.PLAYING) {
+      state.player.idleTime += dt;
+      return;
+    }
 
     state.elapsed += dt;
     state.score += dt * (3 + state.day) * getActiveLevel().scoreMultiplier;
@@ -1009,11 +1016,28 @@
       const len = Math.hypot(ix, iy);
       ix /= len;
       iy /= len;
-      p.facing = Math.atan2(iy, ix);
+      const targetAngle = Math.atan2(iy, ix);
+      let diff = targetAngle - p.facing;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      p.facing += diff * Math.min(1, dt * 16);
     }
 
     const wantsSprint = keys.has("ShiftLeft") || keys.has("ShiftRight");
     p.sprinting = moving && wantsSprint && p.stamina > 2;
+    p.animState = !moving ? "idle" : p.sprinting ? "sprint" : "walk";
+
+    if (moving) {
+      p.animTime += dt * (p.sprinting ? 15 : 10);
+      p.stepDustTimer -= dt;
+      if (p.stepDustTimer <= 0) {
+        emitParticles(p.x - Math.cos(p.facing) * 6, p.y - Math.sin(p.facing) * 6, "rgba(185, 174, 146, 0.55)", 2, 32);
+        p.stepDustTimer = p.sprinting ? 0.14 : 0.24;
+      }
+    } else {
+      p.idleTime += dt;
+      p.animTime = 0;
+    }
 
     const speed = CONFIG.player.speed * (p.sprinting ? CONFIG.player.sprintMultiplier : 1);
     p.vx = ix * speed;
@@ -1738,13 +1762,20 @@
   function drawPlayer() {
     const p = state.player;
     const blink = p.invulnTimer > 0 && Math.floor(p.invulnTimer * 14) % 2 === 0;
+    const isMoving = p.animState !== "idle";
+
+    const stride = isMoving ? Math.sin(p.animTime) : 0;
+    const bob = isMoving ? Math.abs(Math.cos(p.animTime)) * 1.8 : Math.sin(p.idleTime * 2.6) * 0.8;
+    const breathScale = isMoving ? 1 : 1 + Math.sin(p.idleTime * 2.6) * 0.035;
+    const armSwing = isMoving ? stride * 4.5 : Math.sin(p.idleTime * 2.6) * 0.8;
+    const footStride = isMoving ? stride * (p.sprinting ? 7.5 : 5.5) : 0;
 
     ctx.save();
     ctx.translate(p.x, p.y);
 
     // Subtle flashlight beam
     ctx.save();
-    ctx.rotate(p.facing);
+    ctx.rotate(p.facing + (isMoving ? 0 : Math.sin(p.idleTime * 1.3) * 0.05));
     const beam = ctx.createRadialGradient(8, 0, 4, 8, 0, 118);
     beam.addColorStop(0, "rgba(244, 232, 184, 0.16)");
     beam.addColorStop(1, "rgba(244, 232, 184, 0)");
@@ -1758,12 +1789,33 @@
 
     if (blink) ctx.globalAlpha = 0.42;
 
+    // Ground shadow (pulses subtly with bob)
     ctx.fillStyle = "rgba(0, 0, 0, 0.36)";
     ctx.beginPath();
-    ctx.ellipse(0, 11, 12, 5.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 11, 12 - bob * 0.4, 5.5 - bob * 0.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.rotate(p.facing);
+    ctx.translate(0, -bob * 0.45);
+    ctx.scale(breathScale, breathScale);
+
+    // Alternating boots (walking / sprinting stride)
+    ctx.fillStyle = "#2b251e";
+    ctx.beginPath();
+    ctx.ellipse(footStride, -6.5, 5, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(-footStride, 6.5, 5, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Arms (counter-swinging with stride)
+    ctx.fillStyle = "#b7aa8e";
+    ctx.strokeStyle = "#181a14";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-3 - armSwing, -13, 8, 4.5, 2);
+    ctx.roundRect(-3 + armSwing, 8.5, 8, 4.5, 2);
+    ctx.fill();
+    ctx.stroke();
+
     // Supply pack
     ctx.fillStyle = "#624e35";
     ctx.fillRect(-13, -8, 9, 16);
