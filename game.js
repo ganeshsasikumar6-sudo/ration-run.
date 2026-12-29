@@ -688,7 +688,9 @@
   }
 
   function spawnPickup() {
-    if (state.pickups.length >= CONFIG.spawn.maxPickups) return;
+    const lvl = getActiveLevel();
+    const maxAllowed = lvl.isTraining ? CONFIG.spawn.maxPickups : Math.max(6, CONFIG.spawn.maxPickups - lvl.id);
+    if (state.pickups.length >= maxAllowed) return;
 
     const roll = Math.random();
     let type = "food";
@@ -805,11 +807,18 @@
       : [...world.baseObstacles, ...world.narrowBarriers];
 
     if (!lvl.isTraining) {
+      const spd = lvl.droneSpeedScale;
       state.movingObstacles.push(
-        { x: 330, y: 352, w: 42, h: 28, minX: 295, maxX: 435, minY: 352, maxY: 352, vx: 78, vy: 0 },
-        { x: 790, y: 336, w: 42, h: 28, minX: 785, maxX: 935, minY: 336, maxY: 336, vx: -86, vy: 0 },
-        { x: 604, y: 445, w: 28, h: 42, minX: 604, maxX: 604, minY: 430, maxY: 525, vx: 0, vy: 74 }
+        { x: 330, y: 352, w: 42, h: 28, minX: 295, maxX: 435, minY: 352, maxY: 352, vx: 78 * spd, vy: 0 },
+        { x: 790, y: 336, w: 42, h: 28, minX: 785, maxX: 935, minY: 336, maxY: 336, vx: -86 * spd, vy: 0 },
+        { x: 604, y: 445, w: 28, h: 42, minX: 604, maxX: 604, minY: 430, maxY: 525, vx: 0, vy: 74 * spd }
       );
+      if (lvl.id === 2) {
+        // Extra moving blocker guarding the eastern Rescue Zone access spur in Level 3
+        state.movingObstacles.push(
+          { x: 974, y: 200, w: 34, h: 26, minX: 974, maxX: 974, minY: 165, maxY: 285, vx: 0, vy: 82 * spd }
+        );
+      }
     }
 
     // Reset survivor camp signals according to selected level
