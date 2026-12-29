@@ -373,6 +373,16 @@ kbd {
   background: var(--water);
 }
 
+.survivor-dot {
+  background: #f5d36c;
+  border-radius: 50%;
+}
+
+.rescue-dot {
+  background: #52d18a;
+  border: 1px solid #d9ffe8;
+}
+
 .hazard-dot {
   background: var(--danger);
   border-radius: 50%;

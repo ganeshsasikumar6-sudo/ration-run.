@@ -37,6 +37,10 @@
             <span class="readout-label">DAY</span>
             <span class="readout-value" id="dayValue">01</span>
           </div>
+            <div class="readout">
+            <span class="readout-label">RESCUED</span>
+            <span class="readout-value" id="rescuedValue">0</span>
+          </div>
           <div class="readout">
             <span class="readout-label">RATIONS</span>
             <span class="readout-value" id="rationCount">0</span>
@@ -68,8 +72,8 @@
             <p class="eyebrow">SECTOR G0166 // SURVIVAL PROTOCOL</p>
             <h1 class="title">RATION RUN</h1>
             <p class="subtitle">
-              Scavenge supply drops across the wasteland grid, manage your dwindling rations,
-              and evade patrol drones until extraction.
+              Navigate damaged city blocks and abandoned roads, scavenge food supplies,
+              locate stranded survivors, and escort them to the Rescue Zone.
             </p>
             <div class="legend" aria-label="Controls and pickups">
               <span><kbd>WASD</kbd> / <kbd>ARROWS</kbd> Move</span>
@@ -78,9 +82,11 @@
               <span><kbd>M</kbd> Mute</span>
             </div>
             <div class="item-key">
-              <span><i class="dot ration-dot"></i> Ration Pack</span>
+              <span><i class="dot ration-dot"></i> Food Supply</span>
+              <span><i class="dot water-dot"></i> Water</span>
               <span><i class="dot med-dot"></i> Medkit</span>
-              <span><i class="dot water-dot"></i> Water Can</span>
+              <span><i class="dot survivor-dot"></i> Survivor</span>
+              <span><i class="dot rescue-dot"></i> Rescue Zone</span>
               <span><i class="dot hazard-dot"></i> Patrol Drone</span>
             </div>
             <button type="button" class="primary-btn" id="startBtn">BEGIN RUN</button>
@@ -107,7 +113,7 @@
             <p class="reason" id="deathReason">Integrity depleted in sector G0166.</p>
             <div class="summary-grid">
               <div><span>SCORE</span><strong id="finalScore">0</strong></div>
-              <div><span>BEST</span><strong id="finalBest">0</strong></div>
+              <div><span>RESCUED</span><strong id="finalRescued">0</strong></div>
               <div><span>DAYS</span><strong id="finalDays">1</strong></div>
               <div><span>RATIONS</span><strong id="finalRations">0</strong></div>
             </div>
@@ -119,7 +125,7 @@
       <!-- Compact footer status bar -->
       <footer class="status-bar">
         <span id="statusMessage">STANDBY — Press BEGIN RUN or SPACE to deploy.</span>
-        <span class="status-hint">SINGLE-SCREEN CANVAS // 1280×720</span>
+        <span class="status-hint">SINGLE-SCREEN CANVAS // 1280×720 HD</span>
       </footer>
     </section>
   </main>

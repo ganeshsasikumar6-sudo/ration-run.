@@ -1,6 +1,7 @@
 /**
  * G0166: Ration Run
- * Single-screen HTML5 Canvas survival game starter structure.
+ * Single-screen HTML5 Canvas post-disaster survival game.
+ * Logical resolution: 1280x720 (16:9) with HiDPI devicePixelRatio scaling.
  * Zero external dependencies — vanilla HTML5 Canvas + Web Audio API.
  */
 (() => {
@@ -12,35 +13,36 @@
   const CONFIG = {
     logicalWidth: 1280,
     logicalHeight: 720,
-    arenaMargin: 36,
-    gridSize: 64,
+    arenaMargin: 24,
     fixedMaxDt: 0.05,
     storageKey: "g0166_ration_run_best_v1",
 
-    dayDuration: 22, // seconds per survival day
+    dayDuration: 24, // seconds per survival day
 
     player: {
-      radius: 16,
-      speed: 245,
-      sprintMultiplier: 1.55,
+      radius: 14,
+      speed: 242,
+      sprintMultiplier: 1.52,
       maxHp: 100,
       maxRation: 100,
       maxStamina: 100,
-      rationDrainPerSec: 3.6,
-      starvationHpDrainPerSec: 9.0,
+      maxEscort: 3,
+      rationDrainPerSec: 3.1,
+      starvationHpDrainPerSec: 8.5,
       staminaDrainPerSec: 34,
       staminaRegenPerSec: 22,
-      invulnDuration: 1.1,
+      invulnDuration: 1.15,
     },
 
     spawn: {
-      pickupIntervalBase: 2.3,
-      pickupIntervalMin: 1.1,
-      maxPickups: 8,
-      maxDronesBase: 3,
-      maxDronesCap: 9,
-      droneInterval: 11,
-      radiationCountBase: 2,
+      pickupIntervalBase: 2.8,
+      pickupIntervalMin: 1.5,
+      maxPickups: 9,
+      survivorRespawnDelay: 6.5,
+      maxActiveSurvivors: 2,
+      maxDronesBase: 2,
+      maxDronesCap: 7,
+      droneInterval: 15,
     },
   };
 
@@ -51,17 +53,43 @@
     GAME_OVER: "GAME_OVER",
   };
 
+  // Deterministic PRNG so ground cracks, rubble, and weeds never flicker
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
   // ---------------------------------------------------------------------------
-  // 2. DOM REFERENCES
+  // 2. CANVAS & HiDPI RESOLUTION SETUP
   // ---------------------------------------------------------------------------
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
 
+  function setupCanvasResolution() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(CONFIG.logicalWidth * dpr);
+    canvas.height = Math.round(CONFIG.logicalHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  setupCanvasResolution();
+  window.addEventListener("resize", setupCanvasResolution);
+
+  // ---------------------------------------------------------------------------
+  // 3. DOM REFERENCES
+  // ---------------------------------------------------------------------------
   const ui = {
     hpFill: document.getElementById("hpFill"),
     rationFill: document.getElementById("rationFill"),
     staminaFill: document.getElementById("staminaFill"),
     dayValue: document.getElementById("dayValue"),
+    rescuedValue: document.getElementById("rescuedValue"),
     rationCount: document.getElementById("rationCount"),
     scoreValue: document.getElementById("scoreValue"),
     bestValue: document.getElementById("bestValue"),
@@ -80,13 +108,13 @@
 
     deathReason: document.getElementById("deathReason"),
     finalScore: document.getElementById("finalScore"),
-    finalBest: document.getElementById("finalBest"),
+    finalRescued: document.getElementById("finalRescued"),
     finalDays: document.getElementById("finalDays"),
     finalRations: document.getElementById("finalRations"),
   };
 
   // ---------------------------------------------------------------------------
-  // 3. OPTIONAL SYNTH AUDIO (Web Audio API, no assets needed)
+  // 4. OPTIONAL SYNTH AUDIO (Web Audio API)
   // ---------------------------------------------------------------------------
   const audio = {
     ctx: null,
@@ -95,9 +123,7 @@
     unlock() {
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          this.ctx = new AudioCtx();
-        }
+        if (AudioCtx) this.ctx = new AudioCtx();
       }
       if (this.ctx && this.ctx.state === "suspended") {
         this.ctx.resume().catch(() => {});
@@ -130,8 +156,16 @@
       this.tone({ freq: 420, endFreq: 740, duration: 0.16, type: "sine", volume: 0.09 });
     },
 
+    recruit() {
+      this.tone({ freq: 440, endFreq: 660, duration: 0.14, type: "triangle", volume: 0.08 });
+    },
+
+    rescue() {
+      this.tone({ freq: 520, endFreq: 1040, duration: 0.28, type: "sine", volume: 0.1 });
+    },
+
     damage() {
-      this.tone({ freq: 180, endFreq: 65, duration: 0.2, type: "sawtooth", volume: 0.09 });
+      this.tone({ freq: 180, endFreq: 65, duration: 0.22, type: "sawtooth", volume: 0.09 });
     },
 
     dayUp() {
@@ -140,8 +174,172 @@
   };
 
   // ---------------------------------------------------------------------------
-  // 4. GAME STATE
+  // 5. POST-DISASTER ENVIRONMENT BLUEPRINT (1280x720)
   // ---------------------------------------------------------------------------
+  function buildWorldMap() {
+    // Abandoned road network
+    const roads = [
+      // Main damaged East–West avenue
+      { x: 24, y: 318, w: 1232, h: 110, dir: "h" },
+      // Intersecting North–South avenue
+      { x: 568, y: 24, w: 110, h: 672, dir: "v" },
+      // Western service lane connecting north/south districts
+      { x: 244, y: 24, w: 66, h: 672, dir: "v", alley: true },
+      // Eastern evac access spur to the Rescue Zone helipad
+      { x: 968, y: 124, w: 64, h: 198, dir: "v", alley: true },
+    ];
+
+    // Damaged buildings (real collision obstacles + visual ruin blueprints)
+    const buildings = [
+      {
+        x: 52, y: 54, w: 162, h: 126, label: "BLOCK A",
+        roofColor: "#46433e", damageCorner: "br", collapseSize: 42,
+      },
+      {
+        x: 340, y: 52, w: 194, h: 112, label: "CLINIC",
+        roofColor: "#4b4b46", damageCorner: "bl", collapseSize: 34,
+      },
+      {
+        x: 722, y: 52, w: 206, h: 118, label: "PLAZA",
+        roofColor: "#43423d", damageCorner: "tr", collapseSize: 44,
+      },
+      {
+        x: 52, y: 472, w: 162, h: 132, label: "DEPOT",
+        roofColor: "#4a4338", damageCorner: "tr", collapseSize: 38,
+      },
+      {
+        x: 338, y: 474, w: 194, h: 120, label: "SCHOOL",
+        roofColor: "#494641", damageCorner: "br", collapseSize: 36,
+      },
+      {
+        x: 722, y: 486, w: 174, h: 134, label: "TOWER",
+        roofColor: "#3f413f", damageCorner: "tl", collapseSize: 48,
+      },
+      {
+        x: 968, y: 468, w: 158, h: 118, label: "GRID-4",
+        roofColor: "#42453d", damageCorner: "bl", collapseSize: 36,
+      },
+    ];
+
+    // Abandoned / wrecked vehicles along roads (cover & storytelling props)
+    const vehicles = [
+      { x: 108, y: 332, w: 72, h: 32, kind: "ambulance", dir: "h" },
+      { x: 834, y: 384, w: 62, h: 28, kind: "sedan", dir: "h" },
+      { x: 632, y: 204, w: 28, h: 62, kind: "van", dir: "v" },
+      { x: 584, y: 548, w: 28, h: 58, kind: "wreck", dir: "v" },
+      { x: 1096, y: 334, w: 64, h: 28, kind: "sedan", dir: "h" },
+    ];
+
+    // Prominent Rescue Zone / EVAC Helipad (upper-right open plaza)
+    const rescueZone = {
+      x: 1020,
+      y: 62,
+      w: 204,
+      h: 192,
+      cx: 1122,
+      cy: 158,
+      padRadius: 68,
+      triggerRadius: 78,
+      beaconAngle: 0,
+    };
+
+    // Survivor shelter locations placed across damaged districts
+    const survivorSites = [
+      { id: 0, x: 138, y: 238, name: "SHELTER A", tarpColor: "#3f6a72", active: true, pulse: 0 },
+      { id: 1, x: 438, y: 232, name: "CLINIC BAY", tarpColor: "#75613b", active: true, pulse: 1.4 },
+      { id: 2, x: 194, y: 650, name: "DEPOT YARD", tarpColor: "#4b6944", active: false, pulse: 2.6 },
+      { id: 3, x: 816, y: 658, name: "TOWER LOT", tarpColor: "#6e4e3f", active: false, pulse: 3.9 },
+    ];
+
+    // Toxic / radiation spill zones away from critical choke points
+    const hazards = [
+      { x: 468, y: 636, radius: 42, pulse: 0.4 },
+      { x: 1178, y: 626, radius: 46, pulse: 2.1 },
+    ];
+
+    // Seeded static ground detail (cracks, rubble chunks, scorch marks, weeds)
+    const rand = mulberry32(1662026);
+    const cracks = [];
+    for (let i = 0; i < 28; i++) {
+      const horiz = rand() > 0.45;
+      const sx = horiz ? 40 + rand() * 1160 : 576 + rand() * 90;
+      const sy = horiz ? 326 + rand() * 92 : 40 + rand() * 640;
+      const segs = [];
+      let cx = sx;
+      let cy = sy;
+      const steps = 3 + Math.floor(rand() * 3);
+      for (let s = 0; s < steps; s++) {
+        cx += (rand() - 0.5) * 32;
+        cy += (rand() - 0.5) * 26;
+        segs.push({ x: cx, y: cy });
+      }
+      cracks.push({ x: sx, y: sy, segs });
+    }
+
+    const rubble = [];
+    for (const b of buildings) {
+      const count = 11;
+      for (let i = 0; i < count; i++) {
+        const edge = Math.floor(rand() * 4);
+        let rx = b.x + rand() * b.w;
+        let ry = b.y + rand() * b.h;
+        const spread = 6 + rand() * 20;
+        if (edge === 0) ry = b.y - spread;
+        else if (edge === 1) ry = b.y + b.h + spread;
+        else if (edge === 2) rx = b.x - spread;
+        else rx = b.x + b.w + spread;
+        rubble.push({
+          x: rx,
+          y: ry,
+          w: 3 + rand() * 7,
+          h: 3 + rand() * 5,
+          rot: rand() * Math.PI,
+          tone: rand() > 0.5 ? "#5c5952" : "#3a3833",
+        });
+      }
+    }
+
+    const scorchMarks = [
+      { x: 622, y: 374, r: 44 },
+      { x: 278, y: 368, r: 30 },
+      { x: 966, y: 356, r: 36 },
+      { x: 1094, y: 404, r: 28 },
+    ];
+
+    const grassTufts = [];
+    for (let i = 0; i < 48; i++) {
+      grassTufts.push({
+        x: 34 + rand() * 1212,
+        y: 34 + rand() * 652,
+        r: 3 + rand() * 4,
+      });
+    }
+
+    const obstacles = [
+      ...buildings.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, kind: "building" })),
+      ...vehicles.map((v) => ({ x: v.x, y: v.y, w: v.w, h: v.h, kind: "vehicle" })),
+    ];
+
+    return {
+      roads,
+      buildings,
+      vehicles,
+      rescueZone,
+      survivorSites,
+      hazards,
+      obstacles,
+      cracks,
+      rubble,
+      scorchMarks,
+      grassTufts,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6. GAME STATE
+  // ---------------------------------------------------------------------------
+  const world = buildWorldMap();
+
   const state = {
     mode: GAME_STATE.TITLE,
     elapsed: 0,
@@ -150,27 +348,29 @@
     score: 0,
     bestScore: loadBestScore(),
     rationsCollected: 0,
-    pickupTimer: 0.5,
+    survivorsRescued: 0,
+    pickupTimer: 0.6,
+    survivorTimer: CONFIG.spawn.survivorRespawnDelay,
     droneTimer: CONFIG.spawn.droneInterval,
+    flareTimer: 0,
     shakeTime: 0,
     shakeMagnitude: 0,
     deathReason: "",
 
     player: createPlayer(),
+    escorts: [], // trailing survivors being escorted to the Rescue Zone
     pickups: [],
     drones: [],
-    obstacles: [],
-    hazards: [],
     particles: [],
-    dust: createDustField(52),
+    dust: createDustField(56),
   };
 
   const keys = new Set();
 
   function createPlayer() {
     return {
-      x: CONFIG.logicalWidth * 0.5,
-      y: CONFIG.logicalHeight * 0.5,
+      x: 622,
+      y: 374, // Start at the central abandoned intersection
       vx: 0,
       vy: 0,
       facing: 0,
@@ -180,7 +380,7 @@
       stamina: CONFIG.player.maxStamina,
       invulnTimer: 0,
       sprinting: false,
-      stepPhase: 0,
+      trail: [],
     };
   }
 
@@ -191,9 +391,9 @@
         x: Math.random() * CONFIG.logicalWidth,
         y: Math.random() * CONFIG.logicalHeight,
         vx: 14 + Math.random() * 24,
-        vy: 4 + Math.random() * 10,
+        vy: 5 + Math.random() * 10,
         size: 1 + Math.random() * 2.2,
-        alpha: 0.08 + Math.random() * 0.2,
+        alpha: 0.08 + Math.random() * 0.18,
       });
     }
     return list;
@@ -212,85 +412,71 @@
     try {
       localStorage.setItem(CONFIG.storageKey, String(Math.floor(value)));
     } catch {
-      // Ignore storage errors (private browsing / restricted iframe)
+      // Ignore storage errors
     }
   }
 
   // ---------------------------------------------------------------------------
-  // 5. LEVEL GENERATION & ENTITY SPAWNING
+  // 7. ENTITY SPAWNING & PARTICLES
   // ---------------------------------------------------------------------------
-  function buildArenaObstacles() {
-    // Symmetric bunker barricades / supply crates keeping the center open
-    return [
-      { x: 210, y: 150, w: 112, h: 46, kind: "crate" },
-      { x: 958, y: 150, w: 112, h: 46, kind: "crate" },
-      { x: 210, y: 524, w: 112, h: 46, kind: "crate" },
-      { x: 958, y: 524, w: 112, h: 46, kind: "crate" },
-      { x: 564, y: 128, w: 152, h: 36, kind: "barrier" },
-      { x: 564, y: 556, w: 152, h: 36, kind: "barrier" },
-      { x: 156, y: 318, w: 42, h: 84, kind: "barrier" },
-      { x: 1082, y: 318, w: 42, h: 84, kind: "barrier" },
-    ];
-  }
-
-  function createRadiationZones(count) {
-    const zones = [];
-    for (let i = 0; i < count; i++) {
-      const pos = findSafePoint(72, 220, state.obstacles);
-      zones.push({
-        x: pos.x,
-        y: pos.y,
-        radius: 50 + Math.random() * 18,
-        pulse: Math.random() * Math.PI * 2,
-      });
-    }
-    return zones;
-  }
-
-  function findSafePoint(padding = 28, minPlayerDist = 140, avoidObstacles = state.obstacles) {
+  function findSafePoint(padding = 24, minPlayerDist = 90) {
     const minX = CONFIG.arenaMargin + padding;
     const maxX = CONFIG.logicalWidth - CONFIG.arenaMargin - padding;
     const minY = CONFIG.arenaMargin + padding;
     const maxY = CONFIG.logicalHeight - CONFIG.arenaMargin - padding;
+    const rz = world.rescueZone;
 
-    for (let attempt = 0; attempt < 40; attempt++) {
+    for (let attempt = 0; attempt < 60; attempt++) {
       const x = minX + Math.random() * (maxX - minX);
       const y = minY + Math.random() * (maxY - minY);
 
-      if (Math.hypot(x - state.player.x, y - state.player.y) < minPlayerDist) {
+      if (Math.hypot(x - state.player.x, y - state.player.y) < minPlayerDist) continue;
+      if (x > rz.x - 16 && x < rz.x + rz.w + 16 && y > rz.y - 16 && y < rz.y + rz.h + 16) {
         continue;
       }
-      if (hitsAnyObstacle(x, y, padding * 0.5, avoidObstacles)) {
-        continue;
-      }
+      if (hitsAnyObstacle(x, y, padding * 0.7)) continue;
       return { x, y };
     }
 
-    return {
-      x: CONFIG.arenaMargin + 90,
-      y: CONFIG.arenaMargin + 90,
-    };
+    return { x: 400, y: 372 };
+  }
+
+  function seedInitialPickups() {
+    // Hand-placed initial food supplies so the post-disaster map reads cleanly immediately
+    const fixed = [
+      { type: "food", x: 356, y: 368 },
+      { type: "food", x: 760, y: 344 },
+      { type: "water", x: 278, y: 210 },
+      { type: "food", x: 966, y: 382 },
+      { type: "medkit", x: 604, y: 242 },
+      { type: "water", x: 278, y: 540 },
+    ];
+    for (const item of fixed) {
+      state.pickups.push({
+        ...item,
+        radius: 13,
+        bob: Math.random() * Math.PI * 2,
+        life: 32,
+      });
+    }
   }
 
   function spawnPickup() {
     if (state.pickups.length >= CONFIG.spawn.maxPickups) return;
 
     const roll = Math.random();
-    let type = "ration";
-    if (roll > 0.84) {
-      type = "medkit";
-    } else if (roll > 0.6) {
-      type = "water";
-    }
+    let type = "food";
+    if (roll > 0.82) type = "medkit";
+    else if (roll > 0.56) type = "water";
 
-    const pos = findSafePoint(26, 95);
+    const pos = findSafePoint(22, 110);
     state.pickups.push({
       type,
       x: pos.x,
       y: pos.y,
       radius: 13,
       bob: Math.random() * Math.PI * 2,
-      life: type === "medkit" ? 18 : 22,
+      life: type === "medkit" ? 24 : 28,
     });
   }
 
@@ -301,22 +487,22 @@
     );
     if (state.drones.length >= maxDrones) return;
 
-    const pos = findSafePoint(30, 290);
+    const pos = findSafePoint(26, 260);
     const angle = Math.random() * Math.PI * 2;
-    const baseSpeed = 92 + state.day * 11 + Math.random() * 28;
+    const baseSpeed = 88 + state.day * 10 + Math.random() * 24;
     state.drones.push({
       x: pos.x,
       y: pos.y,
       vx: Math.cos(angle) * baseSpeed,
       vy: Math.sin(angle) * baseSpeed,
       speed: baseSpeed,
-      radius: 16,
+      radius: 14,
       scanAngle: angle,
       alertLevel: 0,
     });
   }
 
-  function emitParticles(x, y, color, count = 10, speed = 130) {
+  function emitParticles(x, y, color, count = 10, speed = 120) {
     for (let i = 0; i < count; i++) {
       const angle = Math.random() * Math.PI * 2;
       const mag = (0.35 + Math.random() * 0.65) * speed;
@@ -329,12 +515,28 @@
         color,
         life: 0.35 + Math.random() * 0.35,
         maxLife: 0.7,
+        gravity: 0,
       });
     }
   }
 
+  function emitFlareSmoke() {
+    const rz = world.rescueZone;
+    state.particles.push({
+      x: rz.x + 22 + (Math.random() - 0.5) * 6,
+      y: rz.y + rz.h - 20,
+      vx: 10 + Math.random() * 14,
+      vy: -24 - Math.random() * 16,
+      size: 6 + Math.random() * 6,
+      color: "rgba(92, 224, 146, 0.55)",
+      life: 1.2 + Math.random() * 0.6,
+      maxLife: 1.8,
+      smoke: true,
+    });
+  }
+
   // ---------------------------------------------------------------------------
-  // 6. LIFECYCLE & STATE TRANSITIONS
+  // 8. LIFECYCLE & UI SYNC
   // ---------------------------------------------------------------------------
   function resetRun() {
     state.elapsed = 0;
@@ -342,21 +544,31 @@
     state.dayTimer = 0;
     state.score = 0;
     state.rationsCollected = 0;
-    state.pickupTimer = 0.4;
+    state.survivorsRescued = 0;
+    state.pickupTimer = 1.4;
+    state.survivorTimer = CONFIG.spawn.survivorRespawnDelay;
     state.droneTimer = CONFIG.spawn.droneInterval;
+    state.flareTimer = 0;
     state.shakeTime = 0;
     state.deathReason = "";
 
     state.player = createPlayer();
-    state.obstacles = buildArenaObstacles();
-    state.hazards = createRadiationZones(CONFIG.spawn.radiationCountBase);
+    state.escorts = [];
     state.pickups = [];
     state.drones = [];
     state.particles = [];
 
-    // Seed initial supplies & threats so the single screen feels alive immediately
-    for (let i = 0; i < 4; i++) spawnPickup();
-    for (let i = 0; i < 2; i++) spawnDrone();
+    // Reset survivor camp signals
+    world.survivorSites.forEach((site, idx) => {
+      site.active = idx < 2;
+    });
+
+    seedInitialPickups();
+    // Place two initial patrol drones along outer avenues
+    state.drones.push(
+      { x: 910, y: 344, vx: -86, vy: 22, speed: 94, radius: 14, scanAngle: Math.PI, alertLevel: 0 },
+      { x: 276, y: 500, vx: 18, vy: -88, speed: 94, radius: 14, scanAngle: -Math.PI * 0.5, alertLevel: 0 }
+    );
 
     syncHud();
   }
@@ -365,7 +577,7 @@
     audio.unlock();
     resetRun();
     setMode(GAME_STATE.PLAYING);
-    setStatus("ACTIVE — Gather rations and avoid patrol drones.");
+    setStatus("ACTIVE — Gather food supplies & escort survivors to the green EVAC Rescue Zone.");
     canvas.focus();
   }
 
@@ -389,7 +601,7 @@
 
     ui.deathReason.textContent = reason;
     ui.finalScore.textContent = String(Math.floor(state.score));
-    ui.finalBest.textContent = String(state.bestScore);
+    ui.finalRescued.textContent = String(state.survivorsRescued);
     ui.finalDays.textContent = String(state.day);
     ui.finalRations.textContent = String(state.rationsCollected);
 
@@ -416,57 +628,49 @@
     ui.rationFill.style.width = `${Math.max(0, (p.ration / CONFIG.player.maxRation) * 100)}%`;
     ui.staminaFill.style.width = `${Math.max(0, (p.stamina / CONFIG.player.maxStamina) * 100)}%`;
     ui.dayValue.textContent = String(state.day).padStart(2, "0");
+    ui.rescuedValue.textContent = String(state.survivorsRescued);
     ui.rationCount.textContent = String(state.rationsCollected);
     ui.scoreValue.textContent = String(Math.floor(state.score)).padStart(4, "0");
     ui.bestValue.textContent = String(state.bestScore).padStart(4, "0");
   }
 
   // ---------------------------------------------------------------------------
-  // 7. INPUT HANDLING
+  // 9. INPUT HANDLING
   // ---------------------------------------------------------------------------
   const BLOCKED_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"]);
 
   window.addEventListener("keydown", (e) => {
-    if (BLOCKED_KEYS.has(e.code)) {
-      e.preventDefault();
-    }
-
-    const code = e.code;
-    keys.add(code);
+    if (BLOCKED_KEYS.has(e.code)) e.preventDefault();
+    keys.add(e.code);
 
     if (e.repeat) return;
 
-    if (code === "KeyM") {
+    if (e.code === "KeyM") {
       toggleMute();
       return;
     }
 
-    if (code === "KeyP" || code === "Escape") {
+    if (e.code === "KeyP" || e.code === "Escape") {
       if (state.mode === GAME_STATE.PLAYING || state.mode === GAME_STATE.PAUSED) {
         togglePause();
       }
       return;
     }
 
-    if (code === "Space" || code === "Enter") {
+    if (e.code === "Space" || e.code === "Enter") {
       if (state.mode === GAME_STATE.TITLE || state.mode === GAME_STATE.GAME_OVER) {
         startRun();
       }
       return;
     }
 
-    if (code === "KeyR" && (state.mode === GAME_STATE.GAME_OVER || state.mode === GAME_STATE.PAUSED)) {
+    if (e.code === "KeyR" && (state.mode === GAME_STATE.GAME_OVER || state.mode === GAME_STATE.PAUSED)) {
       startRun();
     }
   });
 
-  window.addEventListener("keyup", (e) => {
-    keys.delete(e.code);
-  });
-
-  window.addEventListener("blur", () => {
-    keys.clear();
-  });
+  window.addEventListener("keyup", (e) => keys.delete(e.code));
+  window.addEventListener("blur", () => keys.clear());
 
   function toggleMute() {
     audio.muted = !audio.muted;
@@ -482,7 +686,7 @@
   ui.soundBtn.addEventListener("click", toggleMute);
 
   // ---------------------------------------------------------------------------
-  // 8. COLLISION HELPERS
+  // 10. COLLISION HELPERS
   // ---------------------------------------------------------------------------
   function circleIntersectsRect(cx, cy, cr, rect) {
     const closestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
@@ -492,8 +696,8 @@
     return dx * dx + dy * dy < cr * cr;
   }
 
-  function hitsAnyObstacle(cx, cy, cr, obstacles = state.obstacles) {
-    for (const obs of obstacles) {
+  function hitsAnyObstacle(cx, cy, cr) {
+    for (const obs of world.obstacles) {
       if (circleIntersectsRect(cx, cy, cr, obs)) return true;
     }
     return false;
@@ -502,8 +706,8 @@
   function resolveCircleObstacle(entity, obs) {
     const closestX = Math.max(obs.x, Math.min(entity.x, obs.x + obs.w));
     const closestY = Math.max(obs.y, Math.min(entity.y, obs.y + obs.h));
-    let dx = entity.x - closestX;
-    let dy = entity.y - closestY;
+    const dx = entity.x - closestX;
+    const dy = entity.y - closestY;
     const distSq = dx * dx + dy * dy;
 
     if (distSq >= entity.radius * entity.radius) return false;
@@ -514,7 +718,6 @@
       entity.x += (dx / dist) * overlap;
       entity.y += (dy / dist) * overlap;
     } else {
-      // Fallback push out along shallowest axis
       const left = Math.abs(entity.x - obs.x);
       const right = Math.abs(obs.x + obs.w - entity.x);
       const top = Math.abs(entity.y - obs.y);
@@ -557,31 +760,38 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 9. UPDATE LOOP
+  // 11. UPDATE LOOP
   // ---------------------------------------------------------------------------
   function updateDust(dt) {
-    for (const speck of state.dust) {
-      speck.x += speck.vx * dt;
-      speck.y += speck.vy * dt;
-      if (speck.x > CONFIG.logicalWidth + 4) speck.x = -4;
-      if (speck.y > CONFIG.logicalHeight + 4) speck.y = -4;
+    for (const s of state.dust) {
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      if (s.x > CONFIG.logicalWidth + 4) s.x = -4;
+      if (s.y > CONFIG.logicalHeight + 4) s.y = -4;
     }
   }
 
   function update(dt) {
     updateDust(dt);
+    world.rescueZone.beaconAngle += dt * 1.9;
 
-    if (state.mode !== GAME_STATE.PLAYING) {
-      // Gentle ambient animation on title/pause/game-over
-      for (const z of state.hazards) z.pulse += dt * 1.8;
-      for (const p of state.pickups) p.bob += dt * 3;
-      return;
+    // Gentle green signal flare smoke at the Rescue Zone
+    state.flareTimer -= dt;
+    if (state.flareTimer <= 0) {
+      emitFlareSmoke();
+      state.flareTimer = 0.24;
     }
 
-    state.elapsed += dt;
-    state.score += dt * (4 + state.day);
+    for (const site of world.survivorSites) site.pulse += dt * 2.8;
+    for (const z of world.hazards) z.pulse += dt * 2.2;
+    for (const p of state.pickups) p.bob += dt * 3.2;
+    updateParticles(dt);
 
-    // Day progression
+    if (state.mode !== GAME_STATE.PLAYING) return;
+
+    state.elapsed += dt;
+    state.score += dt * (3 + state.day);
+
     state.dayTimer += dt;
     if (state.dayTimer >= CONFIG.dayDuration) {
       state.dayTimer -= CONFIG.dayDuration;
@@ -589,26 +799,26 @@
       state.score += 100;
       audio.dayUp();
       spawnDrone();
-      setStatus(`DAY ${String(state.day).padStart(2, "0")} — Drone patrol density increased.`);
+      setStatus(`DAY ${String(state.day).padStart(2, "0")} — Sector patrol threat escalated.`);
     }
 
-    // Screen shake decay
     if (state.shakeTime > 0) {
       state.shakeTime = Math.max(0, state.shakeTime - dt);
     }
 
     updatePlayer(dt);
+    updateEscorts(dt);
     updateSpawners(dt);
     updatePickups(dt);
+    updateSurvivorSitesAndRescue();
     updateHazards(dt);
     updateDrones(dt);
-    updateParticles(dt);
 
     if (state.player.hp <= 0) {
       const reason =
         state.player.ration <= 0
-          ? "Collapsed from starvation in sector G0166."
-          : "Eliminated by patrol systems in sector G0166.";
+          ? "Collapsed from starvation among the ruins of G0166."
+          : "Lost contact after drone / radiation trauma in G0166.";
       endRun(reason);
       return;
     }
@@ -642,30 +852,39 @@
     p.x += p.vx * dt;
     p.y += p.vy * dt;
 
-    if (moving) {
-      p.stepPhase += dt * (p.sprinting ? 14 : 9);
-    }
-
     if (p.sprinting) {
       p.stamina = Math.max(0, p.stamina - CONFIG.player.staminaDrainPerSec * dt);
     } else {
       p.stamina = Math.min(CONFIG.player.maxStamina, p.stamina + CONFIG.player.staminaRegenPerSec * dt);
     }
 
-    // Ration drain scales gently with day
-    const drainScale = 1 + (state.day - 1) * 0.08;
+    const drainScale = 1 + (state.day - 1) * 0.06;
     p.ration = Math.max(0, p.ration - CONFIG.player.rationDrainPerSec * drainScale * dt);
     if (p.ration <= 0) {
       p.hp = Math.max(0, p.hp - CONFIG.player.starvationHpDrainPerSec * dt);
     }
 
-    if (p.invulnTimer > 0) {
-      p.invulnTimer = Math.max(0, p.invulnTimer - dt);
-    }
+    if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
 
     clampToArena(p);
-    for (const obs of state.obstacles) {
-      resolveCircleObstacle(p, obs);
+    for (const obs of world.obstacles) resolveCircleObstacle(p, obs);
+  }
+
+  function updateEscorts(dt) {
+    let targetX = state.player.x;
+    let targetY = state.player.y;
+    for (const e of state.escorts) {
+      const dx = targetX - e.x;
+      const dy = targetY - e.y;
+      const dist = Math.hypot(dx, dy);
+      const spacing = 26;
+      if (dist > spacing) {
+        const pull = Math.min(1, (dist - spacing) * 0.14);
+        e.x += (dx / dist) * (dist - spacing) * Math.min(1, dt * 8 + pull * 0.08);
+        e.y += (dy / dist) * (dist - spacing) * Math.min(1, dt * 8 + pull * 0.08);
+      }
+      targetX = e.x;
+      targetY = e.y;
     }
   }
 
@@ -673,11 +892,24 @@
     state.pickupTimer -= dt;
     if (state.pickupTimer <= 0) {
       spawnPickup();
-      const next = Math.max(
+      state.pickupTimer = Math.max(
         CONFIG.spawn.pickupIntervalMin,
-        CONFIG.spawn.pickupIntervalBase - (state.day - 1) * 0.14
+        CONFIG.spawn.pickupIntervalBase - (state.day - 1) * 0.12
       );
-      state.pickupTimer = next;
+    }
+
+    const activeCount = world.survivorSites.filter((s) => s.active).length;
+    if (activeCount < CONFIG.spawn.maxActiveSurvivors) {
+      state.survivorTimer -= dt;
+      if (state.survivorTimer <= 0) {
+        const idle = world.survivorSites.filter((s) => !s.active);
+        if (idle.length > 0) {
+          const pick = idle[Math.floor(Math.random() * idle.length)];
+          pick.active = true;
+          setStatus(`SOS SIGNAL — Survivor spotted at ${pick.name}.`);
+        }
+        state.survivorTimer = CONFIG.spawn.survivorRespawnDelay;
+      }
     }
 
     state.droneTimer -= dt;
@@ -691,34 +923,32 @@
     const p = state.player;
     for (let i = state.pickups.length - 1; i >= 0; i--) {
       const item = state.pickups[i];
-      item.bob += dt * 3.6;
       item.life -= dt;
-
       if (item.life <= 0) {
         state.pickups.splice(i, 1);
         continue;
       }
 
       const dist = Math.hypot(p.x - item.x, p.y - item.y);
-      if (dist <= p.radius + item.radius + 4) {
-        if (item.type === "ration") {
+      if (dist <= p.radius + item.radius + 5) {
+        if (item.type === "food") {
           p.ration = Math.min(CONFIG.player.maxRation, p.ration + 28);
           state.rationsCollected += 1;
           state.score += 75;
-          emitParticles(item.x, item.y, "#e2a03f", 12, 130);
+          emitParticles(item.x, item.y, "#e2a03f", 12, 120);
           audio.pickup();
-          setStatus("Ration pack secured (+28 RAT, +75 SCORE).");
+          setStatus("Food supply secured (+28 RAT, +75 SCORE).");
         } else if (item.type === "water") {
           p.ration = Math.min(CONFIG.player.maxRation, p.ration + 16);
           p.stamina = Math.min(CONFIG.player.maxStamina, p.stamina + 45);
           state.score += 45;
-          emitParticles(item.x, item.y, "#4fb3c8", 12, 130);
+          emitParticles(item.x, item.y, "#4fb3c8", 12, 120);
           audio.pickup();
-          setStatus("Water canteen collected (+16 RAT, +45 STM).");
+          setStatus("Water supply collected (+16 RAT, +45 STM).");
         } else {
           p.hp = Math.min(CONFIG.player.maxHp, p.hp + 28);
           state.score += 60;
-          emitParticles(item.x, item.y, "#67c46f", 14, 140);
+          emitParticles(item.x, item.y, "#67c46f", 14, 130);
           audio.med();
           setStatus("Medkit applied (+28 HP).");
         }
@@ -727,12 +957,43 @@
     }
   }
 
+  function updateSurvivorSitesAndRescue() {
+    const p = state.player;
+
+    // Recruit waiting survivors from shelter locations
+    for (const site of world.survivorSites) {
+      if (!site.active) continue;
+      const dist = Math.hypot(p.x - site.x, p.y - site.y);
+      if (dist <= 38 && state.escorts.length < CONFIG.player.maxEscort) {
+        site.active = false;
+        state.escorts.push({ x: site.x, y: site.y, color: site.tarpColor });
+        state.score += 80;
+        emitParticles(site.x, site.y, "#f5d36c", 14, 110);
+        audio.recruit();
+        setStatus(`Survivor joined (${state.escorts.length}/${CONFIG.player.maxEscort}). Escort to the Rescue Zone!`);
+      }
+    }
+
+    // Deliver escorted survivors inside the EVAC Rescue Zone
+    const rz = world.rescueZone;
+    const distToZone = Math.hypot(p.x - rz.cx, p.y - rz.cy);
+    if (state.escorts.length > 0 && distToZone <= rz.triggerRadius) {
+      const count = state.escorts.length;
+      state.escorts.length = 0;
+      state.survivorsRescued += count;
+      state.score += count * 250;
+      p.hp = Math.min(CONFIG.player.maxHp, p.hp + count * 12);
+      p.ration = Math.min(CONFIG.player.maxRation, p.ration + count * 16);
+      emitParticles(rz.cx, rz.cy, "#52d18a", 24, 180);
+      audio.rescue();
+      setStatus(`EXTRACTION COMPLETE — ${count} survivor${count > 1 ? "s" : ""} rescued (+${count * 250} SCORE)!`);
+    }
+  }
+
   function updateHazards(dt) {
     const p = state.player;
-    for (const zone of state.hazards) {
-      zone.pulse += dt * 2.4;
-      const dist = Math.hypot(p.x - zone.x, p.y - zone.y);
-      if (dist < zone.radius + p.radius * 0.4) {
+    for (const z of world.hazards) {
+      if (Math.hypot(p.x - z.x, p.y - z.y) < z.radius + p.radius * 0.35) {
         p.hp = Math.max(0, p.hp - 12 * dt);
         p.ration = Math.max(0, p.ration - 4 * dt);
       }
@@ -745,19 +1006,18 @@
     for (const d of state.drones) {
       const dx = p.x - d.x;
       const dy = p.y - d.y;
-      const dist = Math.hypot(dx, dy);
+      const preDist = Math.hypot(dx, dy);
 
-      // Gentle tracking when the player enters the drone's scanner range
-      const detectRange = 240;
-      if (dist < detectRange && dist > 1) {
-        d.alertLevel = Math.min(1, d.alertLevel + dt * 2.5);
-        const targetVx = (dx / dist) * (d.speed * 1.18);
-        const targetVy = (dy / dist) * (d.speed * 1.18);
+      const detectRange = 225;
+      if (preDist < detectRange && preDist > 1) {
+        d.alertLevel = Math.min(1, d.alertLevel + dt * 2.6);
+        const targetVx = (dx / preDist) * (d.speed * 1.15);
+        const targetVy = (dy / preDist) * (d.speed * 1.15);
         const steer = 2.0 * dt;
         d.vx += (targetVx - d.vx) * steer;
         d.vy += (targetVy - d.vy) * steer;
       } else {
-        d.alertLevel = Math.max(0, d.alertLevel - dt * 1.5);
+        d.alertLevel = Math.max(0, d.alertLevel - dt * 1.4);
       }
 
       d.x += d.vx * dt;
@@ -768,9 +1028,8 @@
       if (bounds.bouncedX) d.vx *= -1;
       if (bounds.bouncedY) d.vy *= -1;
 
-      for (const obs of state.obstacles) {
+      for (const obs of world.obstacles) {
         if (resolveCircleObstacle(d, obs)) {
-          // Deflect away from obstacle normal roughly by reversing primary axis
           const cx = obs.x + obs.w * 0.5;
           const cy = obs.y + obs.h * 0.5;
           const nx = d.x - cx;
@@ -780,15 +1039,15 @@
         }
       }
 
-      // Drone hit check
-      if (p.invulnTimer <= 0 && dist < p.radius + d.radius - 2) {
-        p.hp = Math.max(0, p.hp - 24);
+      const hitDist = Math.hypot(p.x - d.x, p.y - d.y);
+      if (p.invulnTimer <= 0 && hitDist < p.radius + d.radius - 1) {
+        p.hp = Math.max(0, p.hp - 22);
         p.invulnTimer = CONFIG.player.invulnDuration;
         state.shakeTime = 0.28;
         state.shakeMagnitude = 8;
-        emitParticles(p.x, p.y, "#d9534f", 16, 170);
+        emitParticles(p.x, p.y, "#d9534f", 16, 160);
         audio.damage();
-        setStatus("WARNING — Patrol drone strike (-24 HP).");
+        setStatus("WARNING — Patrol drone hit (-22 HP).");
       }
     }
   }
@@ -798,15 +1057,19 @@
       const pt = state.particles[i];
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
-      pt.vx *= 0.94;
-      pt.vy *= 0.94;
+      if (pt.smoke) {
+        pt.size += dt * 10;
+      } else {
+        pt.vx *= 0.94;
+        pt.vy *= 0.94;
+      }
       pt.life -= dt;
       if (pt.life <= 0) state.particles.splice(i, 1);
     }
   }
 
   // ---------------------------------------------------------------------------
-  // 10. RENDERING
+  // 12. RENDERING: POST-DISASTER ENVIRONMENT
   // ---------------------------------------------------------------------------
   function render() {
     const w = CONFIG.logicalWidth;
@@ -822,95 +1085,399 @@
       );
     }
 
-    drawBackground(w, h);
+    drawGround(w, h);
+    drawAbandonedRoads();
+    drawRescueZone();
     drawRadiationZones();
-    drawObstacles();
+    drawRubbleAndScorch();
+    drawSurvivorSites();
+    drawDamagedBuildings();
+    drawAbandonedVehicles();
     drawPickups();
+    drawEscorts();
     drawPlayer();
     drawDrones();
     drawParticles();
     drawDust();
+    drawPerimeterFrame(w, h);
     drawDayProgressBar(w);
 
     ctx.restore();
   }
 
-  function drawBackground(w, h) {
-    // Wasteland bunker floor
-    ctx.fillStyle = "#20251c";
+  function drawGround(w, h) {
+    // Dusty post-disaster earth / overgrown concrete ground
+    ctx.fillStyle = "#34322a";
     ctx.fillRect(0, 0, w, h);
 
-    // Outer perimeter border zone
-    const m = CONFIG.arenaMargin;
-    ctx.fillStyle = "#161a13";
-    ctx.fillRect(0, 0, w, m);
-    ctx.fillRect(0, h - m, w, m);
-    ctx.fillRect(0, 0, m, h);
-    ctx.fillRect(w - m, 0, m, h);
+    // Subtle concrete slab patches
+    ctx.fillStyle = "#3b3930";
+    ctx.fillRect(24, 24, w - 48, h - 48);
 
-    // Subtle tactical grid inside arena
-    ctx.strokeStyle = "rgba(130, 146, 108, 0.08)";
-    ctx.lineWidth = 1;
-    for (let x = m; x <= w - m; x += CONFIG.gridSize) {
+    // Overgrown weeds/moss tufts around ruins
+    ctx.fillStyle = "rgba(86, 98, 60, 0.35)";
+    for (const g of world.grassTufts) {
       ctx.beginPath();
-      ctx.moveTo(x, m);
-      ctx.lineTo(x, h - m);
-      ctx.stroke();
+      ctx.arc(g.x, g.y, g.r, 0, Math.PI * 2);
+      ctx.fill();
     }
-    for (let y = m; y <= h - m; y += CONFIG.gridSize) {
-      ctx.beginPath();
-      ctx.moveTo(m, y);
-      ctx.lineTo(w - m, y);
-      ctx.stroke();
+  }
+
+  function drawAbandonedRoads() {
+    // Asphalt base + worn curbs
+    for (const r of world.roads) {
+      // Sidewalk curb
+      ctx.fillStyle = "#56534a";
+      ctx.fillRect(r.x - 6, r.y - 6, r.w + 12, r.h + 12);
+
+      // Aged cracked asphalt
+      ctx.fillStyle = r.alley ? "#2c2d2a" : "#252624";
+      ctx.fillRect(r.x, r.y, r.w, r.h);
     }
 
-    // Center sector stencil watermark
+    // Main East-West dashed lane markings (faded yellow)
     ctx.save();
-    ctx.strokeStyle = "rgba(226, 160, 63, 0.08)";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(210, 174, 92, 0.42)";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([22, 18]);
     ctx.beginPath();
-    ctx.arc(w * 0.5, h * 0.5, 92, 0, Math.PI * 2);
+    ctx.moveTo(32, 373);
+    ctx.lineTo(552, 373);
+    ctx.moveTo(692, 373);
+    ctx.lineTo(1248, 373);
     ctx.stroke();
-    ctx.fillStyle = "rgba(232, 226, 208, 0.06)";
-    ctx.font = "700 42px ui-monospace, Consolas, monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("G0166", w * 0.5, h * 0.5);
+
+    // Main North-South dashed lane markings
+    ctx.beginPath();
+    ctx.moveTo(623, 32);
+    ctx.lineTo(623, 304);
+    ctx.moveTo(623, 444);
+    ctx.lineTo(623, 688);
+    ctx.stroke();
     ctx.restore();
 
-    // Arena caution frame
-    ctx.strokeStyle = "#4d5841";
-    ctx.lineWidth = 3;
-    ctx.strokeRect(m, m, w - m * 2, h - m * 2);
+    // Faded crosswalk stripes around central intersection
+    ctx.fillStyle = "rgba(220, 214, 196, 0.25)";
+    for (let i = 0; i < 6; i++) {
+      ctx.fillRect(578 + i * 16, 298, 9, 14); // North
+      ctx.fillRect(578 + i * 16, 434, 9, 14); // South
+      ctx.fillRect(548, 328 + i * 16, 14, 9); // West
+      ctx.fillRect(684, 328 + i * 16, 14, 9); // East
+    }
 
-    // Corner hazard stripes
-    ctx.strokeStyle = "rgba(226, 160, 63, 0.45)";
-    ctx.lineWidth = 3;
-    const corner = 24;
-    const corners = [
-      [m, m, 1, 1],
-      [w - m, m, -1, 1],
-      [m, h - m, 1, -1],
-      [w - m, h - m, -1, -1],
-    ];
-    for (const [cx, cy, dx, dy] of corners) {
+    // Asphalt cracks (deterministic)
+    ctx.strokeStyle = "rgba(12, 12, 10, 0.55)";
+    ctx.lineWidth = 1.6;
+    for (const c of world.cracks) {
       ctx.beginPath();
-      ctx.moveTo(cx, cy + dy * corner);
-      ctx.lineTo(cx, cy);
-      ctx.lineTo(cx + dx * corner, cy);
+      ctx.moveTo(c.x, c.y);
+      for (const s of c.segs) ctx.lineTo(s.x, s.y);
       ctx.stroke();
+    }
+
+    // Road label stencils
+    ctx.fillStyle = "rgba(224, 216, 192, 0.18)";
+    ctx.font = "700 12px ui-monospace, Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("OLD HWY-04", 428, 398);
+    ctx.fillText("SECTOR BLVD", 1018, 398);
+  }
+
+  function drawRubbleAndScorch() {
+    for (const sm of world.scorchMarks) {
+      const grad = ctx.createRadialGradient(sm.x, sm.y, 4, sm.x, sm.y, sm.r);
+      grad.addColorStop(0, "rgba(14, 12, 10, 0.48)");
+      grad.addColorStop(1, "rgba(14, 12, 10, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const rb of world.rubble) {
+      ctx.save();
+      ctx.translate(rb.x, rb.y);
+      ctx.rotate(rb.rot);
+      ctx.fillStyle = rb.tone;
+      ctx.fillRect(-rb.w * 0.5, -rb.h * 0.5, rb.w, rb.h);
+      ctx.restore();
+    }
+  }
+
+  function drawRescueZone() {
+    const rz = world.rescueZone;
+
+    // Reinforced concrete apron
+    ctx.fillStyle = "#313b33";
+    ctx.fillRect(rz.x, rz.y, rz.w, rz.h);
+
+    // Hazard stripe border around landing pad
+    ctx.save();
+    ctx.strokeStyle = "#52d18a";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([12, 8]);
+    ctx.strokeRect(rz.x + 2, rz.y + 2, rz.w - 4, rz.h - 4);
+    ctx.restore();
+
+    // Inner glow pulse when escorting survivors
+    const carrying = state.escorts.length > 0;
+    const pulse = 0.5 + 0.5 * Math.sin(rz.beaconAngle * 2.5);
+    const glowAlpha = carrying ? 0.2 + pulse * 0.18 : 0.1;
+
+    ctx.fillStyle = `rgba(82, 209, 138, ${glowAlpha})`;
+    ctx.beginPath();
+    ctx.arc(rz.cx, rz.cy, rz.padRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Helipad ring
+    ctx.strokeStyle = carrying ? "#82f5b3" : "rgba(82, 209, 138, 0.72)";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(rz.cx, rz.cy, rz.padRadius - 10, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Sweeping radar/extraction beacon beam
+    ctx.save();
+    ctx.translate(rz.cx, rz.cy);
+    ctx.rotate(rz.beaconAngle);
+    const sweep = ctx.createLinearGradient(0, 0, rz.padRadius, 0);
+    sweep.addColorStop(0, "rgba(120, 248, 178, 0.34)");
+    sweep.addColorStop(1, "rgba(120, 248, 178, 0)");
+    ctx.fillStyle = sweep;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, rz.padRadius - 4, -0.35, 0.35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Helipad "H"
+    ctx.fillStyle = "#d9ffe8";
+    ctx.font = "800 50px ui-monospace, Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("H", rz.cx, rz.cy + 2);
+
+    // Corner strobe lights
+    const strobe = pulse > 0.5 ? "#9affc3" : "#2f7a50";
+    const corners = [
+      [rz.x + 12, rz.y + 12],
+      [rz.x + rz.w - 12, rz.y + 12],
+      [rz.x + 12, rz.y + rz.h - 12],
+      [rz.x + rz.w - 12, rz.y + rz.h - 12],
+    ];
+    for (const [cx, cy] of corners) {
+      ctx.fillStyle = strobe;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Signal flare canister
+    ctx.fillStyle = "#d9534f";
+    ctx.fillRect(rz.x + 18, rz.y + rz.h - 24, 8, 12);
+
+    // Zone label banner
+    ctx.fillStyle = "rgba(14, 24, 18, 0.85)";
+    ctx.fillRect(rz.x + 34, rz.y + 10, rz.w - 68, 20);
+    ctx.fillStyle = "#8ef2b8";
+    ctx.font = "700 11px ui-monospace, Consolas, monospace";
+    ctx.fillText(carrying ? "EXTRACT HERE" : "RESCUE ZONE", rz.cx, rz.y + 20);
+  }
+
+  function drawDamagedBuildings() {
+    for (const b of world.buildings) {
+      // Cast shadow on street
+      ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+      ctx.fillRect(b.x + 9, b.y + 11, b.w, b.h);
+
+      // Exterior broken wall rim
+      ctx.fillStyle = "#2d2a26";
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+
+      // Inner roof slab
+      ctx.fillStyle = b.roofColor;
+      ctx.fillRect(b.x + 6, b.y + 6, b.w - 12, b.h - 12);
+
+      // Subtle concrete roof seam grid
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.22)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(b.x + b.w * 0.5, b.y + 6);
+      ctx.lineTo(b.x + b.w * 0.5, b.y + b.h - 6);
+      ctx.moveTo(b.x + 6, b.y + b.h * 0.5);
+      ctx.lineTo(b.x + b.w - 6, b.y + b.h * 0.5);
+      ctx.stroke();
+
+      // Broken rooftop HVAC unit / skylight frame
+      ctx.fillStyle = "#343532";
+      ctx.strokeStyle = "#5c5b55";
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(b.x + 18, b.y + 18, 28, 20);
+      ctx.strokeRect(b.x + 18, b.y + 18, 28, 20);
+
+      // Collapsed corner hole revealing dark rubble & rebar
+      const s = b.collapseSize;
+      let cx = b.x + b.w - s;
+      let cy = b.y + b.h - s;
+      if (b.damageCorner === "bl") { cx = b.x; cy = b.y + b.h - s; }
+      else if (b.damageCorner === "tr") { cx = b.x + b.w - s; cy = b.y; }
+      else if (b.damageCorner === "tl") { cx = b.x; cy = b.y; }
+
+      ctx.fillStyle = "#1f1d1a";
+      ctx.fillRect(cx + 3, cy + 3, s - 6, s - 6);
+      ctx.fillStyle = "#545047";
+      ctx.fillRect(cx + 8, cy + 12, 10, 8);
+      ctx.fillRect(cx + s * 0.45, cy + s * 0.5, 11, 7);
+
+      // Exposed rebar lines
+      ctx.strokeStyle = "#8a5c3c";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx + 4, cy + s * 0.35);
+      ctx.lineTo(cx + s - 5, cy + s * 0.25);
+      ctx.moveTo(cx + s * 0.3, cy + 5);
+      ctx.lineTo(cx + s * 0.42, cy + s - 5);
+      ctx.stroke();
+
+      // Building parapet highlight
+      ctx.strokeStyle = "#6c675d";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+
+      // Painted building tag
+      ctx.fillStyle = "rgba(232, 226, 208, 0.55)";
+      ctx.font = "700 12px ui-monospace, Consolas, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(b.label, b.x + 14, b.y + b.h - 12);
+    }
+  }
+
+  function drawAbandonedVehicles() {
+    for (const v of world.vehicles) {
+      ctx.save();
+      // Shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
+      ctx.fillRect(v.x + 4, v.y + 5, v.w, v.h);
+
+      let body = "#5e5045";
+      if (v.kind === "ambulance") body = "#b9b4a8";
+      else if (v.kind === "van") body = "#4c5957";
+      else if (v.kind === "wreck") body = "#3b3532";
+
+      ctx.fillStyle = body;
+      ctx.strokeStyle = "#22201d";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(v.x, v.y, v.w, v.h, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Cracked windshield & roof detail
+      ctx.fillStyle = "#283336";
+      if (v.dir === "h") {
+        ctx.fillRect(v.x + v.w - 18, v.y + 4, 10, v.h - 8);
+        ctx.fillRect(v.x + 10, v.y + 4, 8, v.h - 8);
+      } else {
+        ctx.fillRect(v.x + 4, v.y + 8, v.w - 8, 10);
+        ctx.fillRect(v.x + 4, v.y + v.h - 18, v.w - 8, 8);
+      }
+
+      if (v.kind === "ambulance") {
+        ctx.fillStyle = "#c94b45";
+        ctx.fillRect(v.x + 26, v.y + 10, 14, 4);
+        ctx.fillRect(v.x + 31, v.y + 5, 4, 14);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function drawSurvivorSites() {
+    for (const site of world.survivorSites) {
+      ctx.save();
+      ctx.translate(site.x, site.y);
+
+      // Shelter ground mat & canvas tarp
+      ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+      ctx.fillRect(-26, -18, 56, 40);
+
+      ctx.fillStyle = site.tarpColor;
+      ctx.strokeStyle = "#262c24";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-24, -18, 48, 32, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Warm campfire / lantern circle
+      const glow = 0.24 + 0.08 * Math.sin(site.pulse * 2);
+      const fire = ctx.createRadialGradient(20, 14, 2, 20, 14, 26);
+      fire.addColorStop(0, `rgba(255, 190, 92, ${glow})`);
+      fire.addColorStop(1, "rgba(255, 140, 40, 0)");
+      ctx.fillStyle = fire;
+      ctx.beginPath();
+      ctx.arc(20, 14, 26, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffae42";
+      ctx.beginPath();
+      ctx.arc(20, 14, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Active waiting survivor & pulsing SOS ring
+      if (site.active) {
+        const ringR = 22 + (site.pulse % 1) * 18;
+        const ringAlpha = Math.max(0, 1 - (site.pulse % 1));
+        ctx.strokeStyle = `rgba(245, 211, 108, ${ringAlpha * 0.75})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Survivor icon
+        ctx.fillStyle = "#f5d36c";
+        ctx.strokeStyle = "#1b1d17";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#1b1d17";
+        ctx.font = "800 9px ui-monospace, Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("!", 0, 0.5);
+
+        // Floating SOS pill
+        ctx.fillStyle = "rgba(20, 22, 16, 0.85)";
+        ctx.fillRect(-20, -34, 40, 14);
+        ctx.fillStyle = "#f5d36c";
+        ctx.font = "700 9px ui-monospace, Consolas, monospace";
+        ctx.fillText("SOS", 0, -27);
+      }
+
+      // Shelter name tag
+      ctx.fillStyle = "rgba(232, 226, 208, 0.62)";
+      ctx.font = "700 9px ui-monospace, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(site.name, 0, 22);
+
+      ctx.restore();
     }
   }
 
   function drawRadiationZones() {
-    for (const z of state.hazards) {
-      const pulseScale = 1 + Math.sin(z.pulse) * 0.06;
-      const r = z.radius * pulseScale;
-
+    for (const z of world.hazards) {
+      const r = z.radius * (1 + Math.sin(z.pulse) * 0.06);
       const grad = ctx.createRadialGradient(z.x, z.y, 4, z.x, z.y, r);
-      grad.addColorStop(0, "rgba(148, 178, 56, 0.30)");
-      grad.addColorStop(0.72, "rgba(148, 178, 56, 0.14)");
-      grad.addColorStop(1, "rgba(148, 178, 56, 0)");
+      grad.addColorStop(0, "rgba(154, 194, 52, 0.34)");
+      grad.addColorStop(0.7, "rgba(154, 194, 52, 0.14)");
+      grad.addColorStop(1, "rgba(154, 194, 52, 0)");
 
       ctx.fillStyle = grad;
       ctx.beginPath();
@@ -918,15 +1485,15 @@
       ctx.fill();
 
       ctx.save();
-      ctx.setLineDash([7, 7]);
-      ctx.strokeStyle = "rgba(176, 206, 74, 0.38)";
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = "rgba(182, 218, 82, 0.45)";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
 
-      ctx.fillStyle = "rgba(210, 232, 126, 0.55)";
+      ctx.fillStyle = "rgba(214, 238, 128, 0.65)";
       ctx.font = "700 10px ui-monospace, Consolas, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -934,64 +1501,31 @@
     }
   }
 
-  function drawObstacles() {
-    for (const obs of state.obstacles) {
-      // Ground drop shadow
-      ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
-      ctx.fillRect(obs.x + 5, obs.y + 6, obs.w, obs.h);
-
-      // Main hull
-      ctx.fillStyle = obs.kind === "crate" ? "#3b4231" : "#343930";
-      ctx.fillRect(obs.x, obs.y, obs.w, obs.h);
-
-      // Inner bevel
-      ctx.strokeStyle = obs.kind === "crate" ? "#6d7857" : "#5a6352";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(obs.x + 1, obs.y + 1, obs.w - 2, obs.h - 2);
-
-      if (obs.kind === "crate") {
-        ctx.strokeStyle = "rgba(226, 160, 63, 0.25)";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(obs.x + 10, obs.y + 10);
-        ctx.lineTo(obs.x + obs.w - 10, obs.y + obs.h - 10);
-        ctx.moveTo(obs.x + obs.w - 10, obs.y + 10);
-        ctx.lineTo(obs.x + 10, obs.y + obs.h - 10);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = "rgba(226, 160, 63, 0.28)";
-        ctx.fillRect(obs.x + 6, obs.y + obs.h * 0.5 - 2, obs.w - 12, 4);
-      }
-    }
-  }
-
   function drawPickups() {
     for (const item of state.pickups) {
-      const bobY = Math.sin(item.bob) * 3;
+      const bobY = Math.sin(item.bob) * 2.6;
       const alpha = item.life < 4 ? (Math.sin(item.bob * 5) > 0 ? 1 : 0.35) : 1;
+
+      let color = "#e2a03f";
+      let tag = "F";
+      if (item.type === "water") {
+        color = "#4fb3c8";
+        tag = "W";
+      } else if (item.type === "medkit") {
+        color = "#67c46f";
+        tag = "+";
+      }
 
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(item.x, item.y + bobY);
 
-      // Soft beacon ring
-      let color = "#e2a03f";
-      let label = "R";
-      if (item.type === "water") {
-        color = "#4fb3c8";
-        label = "W";
-      } else if (item.type === "medkit") {
-        color = "#67c46f";
-        label = "+";
-      }
-
-      ctx.fillStyle = `${color}28`;
+      ctx.fillStyle = `${color}30`;
       ctx.beginPath();
       ctx.arc(0, 0, item.radius + 7, 0, Math.PI * 2);
       ctx.fill();
 
-      // Pickup box
-      ctx.fillStyle = "#1a1e16";
+      ctx.fillStyle = "#191d16";
       ctx.strokeStyle = color;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
@@ -1000,10 +1534,32 @@
       ctx.stroke();
 
       ctx.fillStyle = color;
-      ctx.font = "700 13px ui-monospace, Consolas, monospace";
+      ctx.font = "800 12px ui-monospace, Consolas, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(label, 0, 1);
+      ctx.fillText(tag, 0, 1);
+
+      ctx.restore();
+    }
+  }
+
+  function drawEscorts() {
+    for (const e of state.escorts) {
+      ctx.save();
+      ctx.translate(e.x, e.y);
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+      ctx.beginPath();
+      ctx.ellipse(0, 10, 9, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#f5d36c";
+      ctx.strokeStyle = "#1a1c15";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
 
       ctx.restore();
     }
@@ -1016,45 +1572,45 @@
     ctx.save();
     ctx.translate(p.x, p.y);
 
-    // Subtle flashlight cone in facing direction
+    // Subtle flashlight beam
     ctx.save();
     ctx.rotate(p.facing);
-    const beam = ctx.createRadialGradient(8, 0, 4, 8, 0, 120);
-    beam.addColorStop(0, "rgba(240, 224, 170, 0.14)");
-    beam.addColorStop(1, "rgba(240, 224, 170, 0)");
+    const beam = ctx.createRadialGradient(8, 0, 4, 8, 0, 118);
+    beam.addColorStop(0, "rgba(244, 232, 184, 0.16)");
+    beam.addColorStop(1, "rgba(244, 232, 184, 0)");
     ctx.fillStyle = beam;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 120, -0.45, 0.45);
+    ctx.arc(0, 0, 118, -0.45, 0.45);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
     if (blink) ctx.globalAlpha = 0.42;
 
-    // Ground shadow
-    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+    ctx.fillStyle = "rgba(0, 0, 0, 0.36)";
     ctx.beginPath();
-    ctx.ellipse(0, 12, 13, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 11, 12, 5.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Survival backpack + courier suit
     ctx.rotate(p.facing);
-    ctx.fillStyle = "#5c4a32";
-    ctx.fillRect(-15, -9, 10, 18);
+    // Supply pack
+    ctx.fillStyle = "#624e35";
+    ctx.fillRect(-13, -8, 9, 16);
 
-    ctx.fillStyle = p.sprinting ? "#f0ba59" : "#d9cbb0";
-    ctx.strokeStyle = "#191c15";
+    // Courier torso/helmet
+    ctx.fillStyle = p.sprinting ? "#f2bc5a" : "#ded2b8";
+    ctx.strokeStyle = "#181a14";
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(0, 0, p.radius - 2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Helmet visor
+    // Visor
     ctx.fillStyle = "#2b4d47";
     ctx.beginPath();
-    ctx.roundRect(3, -7, 9, 14, 4);
+    ctx.roundRect(2, -6, 8, 12, 3);
     ctx.fill();
 
     ctx.restore();
@@ -1065,37 +1621,32 @@
       ctx.save();
       ctx.translate(d.x, d.y);
 
-      // Scanner wedge
       ctx.save();
       ctx.rotate(d.scanAngle);
-      const coneAlpha = 0.12 + d.alertLevel * 0.18;
-      ctx.fillStyle = `rgba(217, 83, 79, ${coneAlpha})`;
+      ctx.fillStyle = `rgba(217, 83, 79, ${0.12 + d.alertLevel * 0.18})`;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, 96, -0.35, 0.35);
+      ctx.arc(0, 0, 88, -0.34, 0.34);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
 
-      // Shadow
-      ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+      ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
       ctx.beginPath();
-      ctx.ellipse(0, 14, 14, 6, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 12, 12, 5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Chassis
       ctx.fillStyle = "#2c2f2c";
       ctx.strokeStyle = d.alertLevel > 0.2 ? "#ff6859" : "#a94a44";
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(0, 0, d.radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Inner glowing optical eye
       ctx.fillStyle = d.alertLevel > 0.2 ? "#ff5b4d" : "#d9534f";
       ctx.beginPath();
-      ctx.arc(Math.cos(d.scanAngle) * 5, Math.sin(d.scanAngle) * 5, 5, 0, Math.PI * 2);
+      ctx.arc(Math.cos(d.scanAngle) * 4.5, Math.sin(d.scanAngle) * 4.5, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
@@ -1107,7 +1658,13 @@
       ctx.save();
       ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
       ctx.fillStyle = pt.color;
-      ctx.fillRect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
+      if (pt.smoke) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
+      }
       ctx.restore();
     }
   }
@@ -1121,18 +1678,40 @@
     ctx.globalAlpha = 1;
   }
 
+  function drawPerimeterFrame(w, h) {
+    const m = CONFIG.arenaMargin;
+    ctx.strokeStyle = "#4d5841";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(m, m, w - m * 2, h - m * 2);
+
+    ctx.fillStyle = "#141711";
+    ctx.fillRect(0, 0, w, m);
+    ctx.fillRect(0, h - m, w, m);
+    ctx.fillRect(0, 0, m, h);
+    ctx.fillRect(w - m, 0, m, h);
+
+    ctx.fillStyle = "rgba(232, 226, 208, 0.45)";
+    ctx.font = "700 10px ui-monospace, Consolas, monospace";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("SECTOR G0166 // POST-DISASTER DISTRICT MAP", m + 6, h - m * 0.5);
+
+    ctx.textAlign = "right";
+    ctx.fillText(`ESCORTING: ${state.escorts.length}/${CONFIG.player.maxEscort}`, w - m - 6, h - m * 0.5);
+  }
+
   function drawDayProgressBar(w) {
     const m = CONFIG.arenaMargin;
     const progress = Math.min(1, state.dayTimer / CONFIG.dayDuration);
     const barW = w - m * 2;
-    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-    ctx.fillRect(m, m - 10, barW, 4);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.fillRect(m, m * 0.5 - 2, barW, 4);
     ctx.fillStyle = "#e2a03f";
-    ctx.fillRect(m, m - 10, barW * progress, 4);
+    ctx.fillRect(m, m * 0.5 - 2, barW * progress, 4);
   }
 
   // ---------------------------------------------------------------------------
-  // 11. MAIN LOOP
+  // 13. MAIN LOOP
   // ---------------------------------------------------------------------------
   let lastTime = performance.now();
 
@@ -1146,7 +1725,6 @@
     requestAnimationFrame(frame);
   }
 
-  // Boot into title screen with a populated live background canvas
   resetRun();
   setMode(GAME_STATE.TITLE);
   requestAnimationFrame(frame);
