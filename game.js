@@ -77,7 +77,7 @@
       startDrones: 3,
       droneSpeedScale: 1.18,
       rationDrainScale: 1.18,
-      maxActiveSurvivors: 2,
+      maxActiveSurvivors: 4,
       scoreMultiplier: 1.25,
     },
     {
@@ -88,7 +88,7 @@
       startDrones: 4,
       droneSpeedScale: 1.35,
       rationDrainScale: 1.35,
-      maxActiveSurvivors: 3,
+      maxActiveSurvivors: 5,
       scoreMultiplier: 1.5,
     },
   ];
@@ -411,6 +411,17 @@
       { id: 1, x: 438, y: 232, name: "CLINIC BAY", tarpColor: "#75613b", active: true, pulse: 1.4, survivor: createSurvivorProfile(1) },
       { id: 2, x: 194, y: 650, name: "DEPOT YARD", tarpColor: "#4b6944", active: true, pulse: 2.6, survivor: createSurvivorProfile(2) },
       { id: 3, x: 816, y: 658, name: "TOWER LOT", tarpColor: "#6e4e3f", active: false, pulse: 3.9, survivor: createSurvivorProfile(3) },
+      { id: 4, x: 938, y: 228, name: "EAST ALLEY", tarpColor: "#545b72", active: false, pulse: 1.1, survivor: createSurvivorProfile(4) },
+      { id: 5, x: 1180, y: 500, name: "GRID YARD", tarpColor: "#6d5843", active: false, pulse: 2.2, survivor: createSurvivorProfile(5) },
+    ];
+
+    // Narrow-path concrete roadblocks (active in LVL 02 & LVL 03)
+    const narrowBarriers = [
+      { x: 472, y: 318, w: 32, h: 68, kind: "barrier" },
+      { x: 744, y: 360, w: 32, h: 68, kind: "barrier" },
+      { x: 568, y: 184, w: 58, h: 28, kind: "barrier" },
+      { x: 620, y: 492, w: 58, h: 28, kind: "barrier" },
+      { x: 244, y: 448, w: 36, h: 28, kind: "barrier" },
     ];
 
     // Toxic / radiation spill zones away from critical choke points
@@ -477,7 +488,7 @@
       });
     }
 
-    const obstacles = [
+    const baseObstacles = [
       ...buildings.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, kind: "building" })),
       ...vehicles.map((v) => ({ x: v.x, y: v.y, w: v.w, h: v.h, kind: "vehicle" })),
     ];
@@ -486,10 +497,12 @@
       roads,
       buildings,
       vehicles,
+      narrowBarriers,
       rescueZone,
       survivorSites,
       hazards,
-      obstacles,
+      baseObstacles,
+      obstacles: [...baseObstacles],
       cracks,
       rubble,
       scorchMarks,
@@ -526,6 +539,7 @@
     escorts: [], // trailing survivors being escorted to the Rescue Zone
     pickups: [],
     drones: [],
+    movingObstacles: [],
     particles: [],
     notifications: [],
     dust: createDustField(56),
@@ -646,12 +660,16 @@
           { type: "medkit", x: 688, y: 416 },
         ]
       : [
-          { type: "food", foodKind: FOOD_TYPES[0], x: 356, y: 368 },
-          { type: "food", foodKind: FOOD_TYPES[1], x: 760, y: 344 },
+          { type: "food", foodKind: FOOD_TYPES[0], x: 102, y: 280 },
+          { type: "food", foodKind: FOOD_TYPES[1], x: 404, y: 198 },
+          { type: "food", foodKind: FOOD_TYPES[2], x: 888, y: 210 },
+          { type: "food", foodKind: FOOD_TYPES[3], x: 1188, y: 392 },
+          { type: "food", foodKind: FOOD_TYPES[0], x: 930, y: 584 },
+          { type: "food", foodKind: FOOD_TYPES[1], x: 386, y: 634 },
+          { type: "food", foodKind: FOOD_TYPES[2], x: 116, y: 626 },
+          { type: "food", foodKind: FOOD_TYPES[3], x: 760, y: 344 },
           { type: "water", x: 278, y: 210 },
-          { type: "food", foodKind: FOOD_TYPES[2], x: 966, y: 382 },
           { type: "medkit", x: 604, y: 242 },
-          { type: "food", foodKind: FOOD_TYPES[3], x: 486, y: 350 },
           { type: "water", x: 278, y: 540 },
         ];
     for (const item of fixed) {
@@ -769,10 +787,24 @@
     state.escorts = [];
     state.pickups = [];
     state.drones = [];
+    state.movingObstacles = [];
     state.particles = [];
     state.notifications = [];
 
     const lvl = getActiveLevel();
+
+    // Activate narrow-path barriers & moving obstacles in challenging levels
+    world.obstacles = lvl.isTraining
+      ? [...world.baseObstacles]
+      : [...world.baseObstacles, ...world.narrowBarriers];
+
+    if (!lvl.isTraining) {
+      state.movingObstacles.push(
+        { x: 330, y: 352, w: 42, h: 28, minX: 295, maxX: 435, minY: 352, maxY: 352, vx: 78, vy: 0 },
+        { x: 790, y: 336, w: 42, h: 28, minX: 785, maxX: 935, minY: 336, maxY: 336, vx: -86, vy: 0 },
+        { x: 604, y: 445, w: 28, h: 42, minX: 604, maxX: 604, minY: 430, maxY: 525, vx: 0, vy: 74 }
+      );
+    }
 
     // Reset survivor camp signals according to selected level
     if (lvl.isTraining) {
@@ -782,6 +814,8 @@
         { x: 804, y: 344 },
         { x: 194, y: 650 },
         { x: 816, y: 658 },
+        { x: 938, y: 228 },
+        { x: 1180, y: 500 },
       ];
       world.survivorSites.forEach((site, idx) => {
         site.x = trainingCoords[idx].x;
@@ -795,11 +829,13 @@
         { x: 438, y: 232 },
         { x: 194, y: 650 },
         { x: 816, y: 658 },
+        { x: 938, y: 228 },
+        { x: 1180, y: 500 },
       ];
       world.survivorSites.forEach((site, idx) => {
         site.x = defaultCoords[idx].x;
         site.y = defaultCoords[idx].y;
-        site.active = idx < Math.max(2, lvl.maxActiveSurvivors);
+        site.active = idx < lvl.maxActiveSurvivors;
         site.survivor = createSurvivorProfile(idx);
       });
     }
@@ -1194,6 +1230,7 @@
     }
 
     updatePlayer(dt);
+    updateMovingObstacles(dt);
     updateEscorts(dt);
     updateSpawners(dt);
     updatePickups(dt);
@@ -1275,6 +1312,32 @@
 
     clampToArena(p);
     for (const obs of world.obstacles) resolveCircleObstacle(p, obs);
+  }
+
+  function updateMovingObstacles(dt) {
+    const p = state.player;
+    for (const m of state.movingObstacles) {
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+
+      if (m.x <= m.minX) {
+        m.x = m.minX;
+        m.vx = Math.abs(m.vx);
+      } else if (m.x >= m.maxX) {
+        m.x = m.maxX;
+        m.vx = -Math.abs(m.vx);
+      }
+
+      if (m.y <= m.minY) {
+        m.y = m.minY;
+        m.vy = Math.abs(m.vy);
+      } else if (m.y >= m.maxY) {
+        m.y = m.maxY;
+        m.vy = -Math.abs(m.vy);
+      }
+
+      resolveCircleObstacle(p, m);
+    }
   }
 
   function updateEscorts(dt) {
@@ -1650,6 +1713,8 @@
     drawSurvivorSites();
     drawDamagedBuildings();
     drawAbandonedVehicles();
+    drawNarrowBarriers();
+    drawMovingObstacles();
     drawPickups();
     drawEscorts();
     drawPlayer();
@@ -2121,6 +2186,40 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("RAD", z.x, z.y);
+    }
+  }
+
+  function drawNarrowBarriers() {
+    if (getActiveLevel().isTraining) return;
+    for (const b of world.narrowBarriers) {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.fillRect(b.x + 3, b.y + 4, b.w, b.h);
+      ctx.fillStyle = "#484a42";
+      ctx.strokeStyle = "#7a786c";
+      ctx.lineWidth = 2;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = "rgba(226, 160, 63, 0.45)";
+      ctx.fillRect(b.x + 4, b.y + 4, b.w - 8, 4);
+    }
+  }
+
+  function drawMovingObstacles() {
+    for (const m of state.movingObstacles) {
+      ctx.save();
+      ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
+      ctx.fillRect(m.x + 4, m.y + 5, m.w, m.h);
+
+      ctx.fillStyle = "#3a352c";
+      ctx.strokeStyle = "#e2a03f";
+      ctx.lineWidth = 2;
+      ctx.fillRect(m.x, m.y, m.w, m.h);
+      ctx.strokeRect(m.x, m.y, m.w, m.h);
+
+      // Hazard stripe accent
+      ctx.fillStyle = "#e2a03f";
+      ctx.fillRect(m.x + 4, m.y + m.h * 0.5 - 2, m.w - 8, 4);
+      ctx.restore();
     }
   }
 
