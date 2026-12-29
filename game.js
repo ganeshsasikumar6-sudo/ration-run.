@@ -153,7 +153,7 @@
 
   function createSurvivorProfile(index) {
     const template = SURVIVOR_ROSTER[index % SURVIVOR_ROSTER.length];
-    return { ...template };
+    return { ...template, foodReceived: 0, fed: false };
   }
 
   const FOOD_TYPES = [
@@ -895,7 +895,7 @@
     }
 
     if (e.code === "KeyE" && state.mode === GAME_STATE.PLAYING) {
-      tryCollectNearbyFood();
+      handleInteract();
       return;
     }
 
@@ -1235,6 +1235,65 @@
       n.life -= dt;
       if (n.life <= 0) state.notifications.splice(i, 1);
     }
+  }
+
+  function handleInteract() {
+    if (tryDistributeFoodToSurvivor()) return;
+    tryCollectNearbyFood();
+  }
+
+  function tryDistributeFoodToSurvivor() {
+    const p = state.player;
+    const interactRange = p.radius + 34;
+
+    for (const site of world.survivorSites) {
+      if (!site.active || !site.survivor) continue;
+      const dist = Math.hypot(p.x - site.x, p.y - site.y);
+      if (dist > interactRange) continue;
+
+      const surv = site.survivor;
+      if (surv.fed || surv.foodReceived >= surv.foodRequired) {
+        return true;
+      }
+
+      if (state.foodPacks <= 0) {
+        addNotification(site.x, site.y - 26, "NO FOOD PACKS", "#d9534f");
+        setStatus(`No food packs! Scavenge Food Supplies [E] for ${surv.name} (${surv.foodReceived}/${surv.foodRequired}F).`);
+        return true;
+      }
+
+      // Distribute 1 food pack from inventory
+      state.foodPacks -= 1;
+      surv.foodReceived += 1;
+      state.score += Math.round(50 * getActiveLevel().scoreMultiplier);
+      emitParticles(site.x, site.y, "#e2a03f", 10, 95);
+
+      if (surv.foodReceived >= surv.foodRequired) {
+        surv.fed = true;
+        if (state.escorts.length < CONFIG.player.maxEscort) {
+          site.active = false;
+          state.escorts.push({ x: site.x, y: site.y, survivor: surv });
+          state.score += Math.round((60 + surv.foodRequired * 40) * getActiveLevel().scoreMultiplier);
+          emitParticles(site.x, site.y, surv.jacketColor, 16, 120);
+          addNotification(site.x, site.y - 26, `${surv.name} FED!`, "#8ef2b8");
+          audio.recruit();
+          setStatus(`${surv.name} received sufficient food (${surv.foodReceived}/${surv.foodRequired}) and joined your escort!`);
+        } else {
+          addNotification(site.x, site.y - 26, "FED (ESCORT FULL)", "#8ef2b8");
+          audio.pickup();
+          setStatus(`${surv.name} is fed (${surv.foodReceived}/${surv.foodRequired})! Deliver current escorts to Rescue Zone first.`);
+        }
+      } else {
+        addNotification(site.x, site.y - 26, `FED ${surv.foodReceived}/${surv.foodRequired}`, "#f5d36c");
+        audio.pickup();
+        setStatus(`Distributed 1 food pack to ${surv.name} (${surv.foodReceived}/${surv.foodRequired}).`);
+      }
+
+      syncHud();
+      return true;
+    }
+
+    return false;
   }
 
   function tryCollectNearbyFood() {
@@ -1858,22 +1917,44 @@
 
         drawSurvivorAvatar(0, 0, site.survivor, 1);
 
-        // Name + Food Requirement pill
-        const canFeed = state.foodPacks >= site.survivor.foodRequired;
-        const label = `${site.survivor.name} · ${site.survivor.foodRequired}F`;
+        // Name + Food Distribution Progress pill
+        const surv = site.survivor;
+        const sufficient = surv.fed || surv.foodReceived >= surv.foodRequired;
+        const canFeed = state.foodPacks > 0;
+        const label = sufficient
+          ? `${surv.name} · FED`
+          : `${surv.name} · ${surv.foodReceived}/${surv.foodRequired}F`;
+
         ctx.fillStyle = "rgba(16, 18, 13, 0.9)";
-        ctx.strokeStyle = canFeed ? "#67c46f" : "#e2a03f";
+        ctx.strokeStyle = sufficient ? "#8ef2b8" : canFeed ? "#67c46f" : "#e2a03f";
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.roundRect(-34, -36, 68, 16, 3);
+        ctx.roundRect(-38, -36, 76, 16, 3);
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = canFeed ? "#8ef2b8" : "#f5d36c";
+        ctx.fillStyle = sufficient ? "#8ef2b8" : canFeed ? "#a6f2b2" : "#f5d36c";
         ctx.font = "700 9px ui-monospace, Consolas, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(label, 0, -28);
+
+        // [E] FEED prompt when player is within interaction range
+        if (!sufficient && state.mode === GAME_STATE.PLAYING) {
+          const dist = Math.hypot(state.player.x - site.x, state.player.y - site.y);
+          if (dist <= state.player.radius + 34) {
+            ctx.fillStyle = "rgba(16, 18, 13, 0.92)";
+            ctx.strokeStyle = canFeed ? "#67c46f" : "#d9534f";
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.roundRect(-30, -54, 60, 15, 3);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = canFeed ? "#d9ffe8" : "#ffb3ad";
+            ctx.fillText(canFeed ? "[E] FEED" : "NEED FOOD", 0, -46.5);
+          }
+        }
       }
 
       // Shelter name tag
