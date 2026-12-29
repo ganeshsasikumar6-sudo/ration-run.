@@ -212,7 +212,10 @@
     hpFill: document.getElementById("hpFill"),
     rationFill: document.getElementById("rationFill"),
     staminaFill: document.getElementById("staminaFill"),
+    levelValue: document.getElementById("levelValue"),
+    timerValue: document.getElementById("timerValue"),
     dayValue: document.getElementById("dayValue"),
+    survivorsRemainingValue: document.getElementById("survivorsRemainingValue"),
     rescuedValue: document.getElementById("rescuedValue"),
     foodPacksValue: document.getElementById("foodPacksValue"),
     mapFoodValue: document.getElementById("mapFoodValue"),
@@ -905,7 +908,15 @@
     ui.hpFill.style.width = `${Math.max(0, (p.hp / CONFIG.player.maxHp) * 100)}%`;
     ui.rationFill.style.width = `${Math.max(0, (p.ration / CONFIG.player.maxRation) * 100)}%`;
     ui.staminaFill.style.width = `${Math.max(0, (p.stamina / CONFIG.player.maxStamina) * 100)}%`;
+    const lvl = getActiveLevel();
+    const waitingSurvivors = world.survivorSites.filter((s) => s.active).length;
+    const survivorsRemaining = waitingSurvivors + state.escorts.length;
+    const timeRemaining = Math.max(0, Math.ceil(CONFIG.dayDuration - state.dayTimer));
+
+    ui.levelValue.textContent = lvl.code;
+    ui.timerValue.textContent = lvl.isTraining ? "∞" : `${timeRemaining}s`;
     ui.dayValue.textContent = String(state.day).padStart(2, "0");
+    ui.survivorsRemainingValue.textContent = String(survivorsRemaining);
     ui.rescuedValue.textContent = String(state.survivorsRescued);
     ui.foodPacksValue.textContent = `${state.foodPacks}/${CONFIG.player.maxFoodInventory}`;
     ui.mapFoodValue.textContent = String(state.pickups.filter((item) => item.type === "food").length);
