@@ -62,6 +62,7 @@
       code: "LVL 01",
       name: "TRAINING",
       isTraining: true,
+      timeLimit: 0,
       rescueGoal: 1,
       startDrones: 1,
       droneSpeedScale: 0.7,
@@ -73,6 +74,7 @@
       id: 1,
       code: "LVL 02",
       name: "DOWNTOWN",
+      timeLimit: 90,
       rescueGoal: 3,
       startDrones: 3,
       droneSpeedScale: 1.18,
@@ -84,6 +86,7 @@
       id: 2,
       code: "LVL 03",
       name: "BLACKOUT",
+      timeLimit: 75,
       rescueGoal: 5,
       startDrones: 4,
       droneSpeedScale: 1.35,
@@ -521,6 +524,7 @@
     elapsed: 0,
     day: 1,
     dayTimer: 0,
+    levelTimeLeft: 0,
     score: 0,
     bestScore: loadBestScore(),
     rationsCollected: 0,
@@ -792,6 +796,8 @@
     state.notifications = [];
 
     const lvl = getActiveLevel();
+    state.foodPacks = lvl.isTraining ? 1 : 0;
+    state.levelTimeLeft = lvl.timeLimit || 0;
 
     // Activate narrow-path barriers & moving obstacles in challenging levels
     world.obstacles = lvl.isTraining
@@ -987,10 +993,10 @@
     const lvl = getActiveLevel();
     const waitingSurvivors = world.survivorSites.filter((s) => s.active).length;
     const survivorsRemaining = waitingSurvivors + state.escorts.length;
-    const timeRemaining = Math.max(0, Math.ceil(CONFIG.dayDuration - state.dayTimer));
+    const timeRemaining = Math.max(0, Math.ceil(state.levelTimeLeft));
 
     ui.levelValue.textContent = lvl.code;
-    ui.timerValue.textContent = lvl.isTraining ? "∞" : `${timeRemaining}s`;
+    ui.timerValue.textContent = lvl.timeLimit > 0 ? `${timeRemaining}s` : "∞";
     ui.dayValue.textContent = String(state.day).padStart(2, "0");
     ui.survivorsRemainingValue.textContent = String(survivorsRemaining);
     ui.rescuedValue.textContent = String(state.survivorsRescued);
@@ -1213,7 +1219,16 @@
     state.elapsed += dt;
     state.score += dt * (3 + state.day) * getActiveLevel().scoreMultiplier;
 
-    if (!getActiveLevel().isTraining) {
+    const activeLvl = getActiveLevel();
+    if (activeLvl.timeLimit > 0) {
+      state.levelTimeLeft = Math.max(0, state.levelTimeLeft - dt);
+      if (state.levelTimeLeft <= 0) {
+        endRun("Extraction window expired before completing rescue objectives.");
+        return;
+      }
+    }
+
+    if (!activeLvl.isTraining) {
       state.dayTimer += dt;
       if (state.dayTimer >= CONFIG.dayDuration) {
         state.dayTimer -= CONFIG.dayDuration;
@@ -1386,7 +1401,16 @@
       }
     }
 
-    if (!getActiveLevel().isTraining) {
+    const activeLvl = getActiveLevel();
+    if (activeLvl.timeLimit > 0) {
+      state.levelTimeLeft = Math.max(0, state.levelTimeLeft - dt);
+      if (state.levelTimeLeft <= 0) {
+        endRun("Extraction window expired before completing rescue objectives.");
+        return;
+      }
+    }
+
+    if (!activeLvl.isTraining) {
       state.droneTimer -= dt;
       if (state.droneTimer <= 0) {
         spawnDrone();
