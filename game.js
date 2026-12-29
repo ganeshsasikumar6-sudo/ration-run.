@@ -156,6 +156,13 @@
     return { ...template };
   }
 
+  const FOOD_TYPES = [
+    { kind: "canned", name: "Canned Rations", tag: "CAN", color: "#e2a03f", rationRestore: 28 },
+    { kind: "mre", name: "MRE Pack", tag: "MRE", color: "#d9843b", rationRestore: 32 },
+    { kind: "grain", name: "Grain Sack", tag: "GRN", color: "#c8b35a", rationRestore: 24 },
+    { kind: "fruit", name: "Dried Fruit", tag: "FRT", color: "#e06d53", rationRestore: 22 },
+  ];
+
   // Deterministic PRNG so ground cracks, rubble, and weeds never flicker
   function mulberry32(seed) {
     let a = seed >>> 0;
@@ -489,6 +496,7 @@
     pickups: [],
     drones: [],
     particles: [],
+    notifications: [],
     dust: createDustField(56),
   };
 
@@ -595,21 +603,23 @@
   }
 
   function seedInitialPickups() {
-    // Hand-placed initial food supplies so the post-disaster map reads cleanly immediately
+    // Hand-placed fixed food supplies & utilities (zero gravity/floating)
     const fixed = [
-      { type: "food", x: 356, y: 368 },
-      { type: "food", x: 760, y: 344 },
+      { type: "food", foodKind: FOOD_TYPES[0], x: 356, y: 368 },
+      { type: "food", foodKind: FOOD_TYPES[1], x: 760, y: 344 },
       { type: "water", x: 278, y: 210 },
-      { type: "food", x: 966, y: 382 },
+      { type: "food", foodKind: FOOD_TYPES[2], x: 966, y: 382 },
       { type: "medkit", x: 604, y: 242 },
+      { type: "food", foodKind: FOOD_TYPES[3], x: 486, y: 350 },
       { type: "water", x: 278, y: 540 },
     ];
     for (const item of fixed) {
       state.pickups.push({
         ...item,
         radius: 13,
-        bob: Math.random() * Math.PI * 2,
-        life: 32,
+        bob: 0,
+        collected: false,
+        life: 60,
       });
     }
   }
@@ -623,13 +633,19 @@
     else if (roll > 0.56) type = "water";
 
     const pos = findSafePoint(22, 110);
+    const foodKind = type === "food"
+      ? FOOD_TYPES[Math.floor(Math.random() * FOOD_TYPES.length)]
+      : null;
+
     state.pickups.push({
       type,
+      foodKind,
       x: pos.x,
       y: pos.y,
       radius: 13,
-      bob: Math.random() * Math.PI * 2,
-      life: type === "medkit" ? 24 : 28,
+      bob: 0,
+      collected: false,
+      life: type === "medkit" ? 28 : 40,
     });
   }
 
@@ -713,6 +729,7 @@
     state.pickups = [];
     state.drones = [];
     state.particles = [];
+    state.notifications = [];
 
     const lvl = getActiveLevel();
 
@@ -877,6 +894,11 @@
       return;
     }
 
+    if (e.code === "KeyE" && state.mode === GAME_STATE.PLAYING) {
+      tryCollectNearbyFood();
+      return;
+    }
+
     if (e.code === "KeyR" && (state.mode === GAME_STATE.GAME_OVER || state.mode === GAME_STATE.PAUSED)) {
       startRun();
     }
@@ -1035,8 +1057,11 @@
 
     for (const site of world.survivorSites) site.pulse += dt * 2.8;
     for (const z of world.hazards) z.pulse += dt * 2.2;
-    for (const p of state.pickups) p.bob += dt * 3.2;
+    for (const p of state.pickups) {
+      if (p.type !== "food") p.bob += dt * 3.2;
+    }
     updateParticles(dt);
+    updateNotifications(dt);
 
     if (state.mode !== GAME_STATE.PLAYING) {
       state.player.idleTime += dt;
@@ -1192,31 +1217,89 @@
     }
   }
 
+  function addNotification(x, y, text, color = "#e2a03f") {
+    state.notifications.push({
+      x,
+      y,
+      text,
+      color,
+      life: 1.4,
+      maxLife: 1.4,
+    });
+  }
+
+  function updateNotifications(dt) {
+    for (let i = state.notifications.length - 1; i >= 0; i--) {
+      const n = state.notifications[i];
+      n.y -= 18 * dt;
+      n.life -= dt;
+      if (n.life <= 0) state.notifications.splice(i, 1);
+    }
+  }
+
+  function tryCollectNearbyFood() {
+    const p = state.player;
+    const interactRange = p.radius + 32;
+    let closestIdx = -1;
+    let closestDist = Infinity;
+
+    for (let i = 0; i < state.pickups.length; i++) {
+      const item = state.pickups[i];
+      if (item.type !== "food" || item.collected) continue;
+      const dist = Math.hypot(p.x - item.x, p.y - item.y);
+      if (dist <= interactRange && dist < closestDist) {
+        closestDist = dist;
+        closestIdx = i;
+      }
+    }
+
+    if (closestIdx === -1) return;
+    const item = state.pickups[closestIdx];
+
+    if (state.foodPacks >= CONFIG.player.maxFoodInventory) {
+      addNotification(item.x, item.y - 18, "INVENTORY FULL", "#d9534f");
+      setStatus(`Food inventory full (${state.foodPacks}/${CONFIG.player.maxFoodInventory})! Feed a survivor first.`);
+      return;
+    }
+
+    item.collected = true;
+    const fk = item.foodKind || FOOD_TYPES[0];
+    p.ration = Math.min(CONFIG.player.maxRation, p.ration + fk.rationRestore);
+    state.rationsCollected += 1;
+    state.foodPacks += 1;
+    state.score += Math.round(75 * getActiveLevel().scoreMultiplier);
+
+    emitParticles(item.x, item.y, fk.color, 16, 135);
+    addNotification(item.x, item.y - 18, `+1 ${fk.name.toUpperCase()}`, fk.color);
+    audio.pickup();
+    setStatus(`Collected ${fk.name} (${state.foodPacks}/${CONFIG.player.maxFoodInventory} PACKS).`);
+    state.pickups.splice(closestIdx, 1);
+    syncHud();
+  }
+
   function updatePickups(dt) {
     const p = state.player;
     for (let i = state.pickups.length - 1; i >= 0; i--) {
       const item = state.pickups[i];
+      if (item.collected) {
+        state.pickups.splice(i, 1);
+        continue;
+      }
       item.life -= dt;
       if (item.life <= 0) {
         state.pickups.splice(i, 1);
         continue;
       }
 
+      if (item.type === "food") {
+        // Food objects remain fixed and require pressing [E] nearby
+        continue;
+      }
+
       const dist = Math.hypot(p.x - item.x, p.y - item.y);
       if (dist <= p.radius + item.radius + 5) {
-        if (item.type === "food") {
-          if (state.foodPacks >= CONFIG.player.maxFoodInventory) {
-            setStatus(`Food inventory full (${state.foodPacks}/${CONFIG.player.maxFoodInventory})! Feed a survivor first.`);
-            continue;
-          }
-          p.ration = Math.min(CONFIG.player.maxRation, p.ration + 28);
-          state.rationsCollected += 1;
-          state.foodPacks += 1;
-          state.score += Math.round(75 * getActiveLevel().scoreMultiplier);
-          emitParticles(item.x, item.y, "#e2a03f", 12, 120);
-          audio.pickup();
-          setStatus(`Food supply collected (${state.foodPacks}/${CONFIG.player.maxFoodInventory} PACKS).`);
-        } else if (item.type === "water") {
+        if (item.type === "water") {
+          item.collected = true;
           p.ration = Math.min(CONFIG.player.maxRation, p.ration + 16);
           p.stamina = Math.min(CONFIG.player.maxStamina, p.stamina + 45);
           state.score += 45;
@@ -1224,6 +1307,7 @@
           audio.pickup();
           setStatus("Water supply collected (+16 RAT, +45 STM).");
         } else {
+          item.collected = true;
           p.hp = Math.min(CONFIG.player.maxHp, p.hp + 28);
           state.score += 60;
           emitParticles(item.x, item.y, "#67c46f", 14, 130);
@@ -1386,6 +1470,7 @@
     drawPlayer();
     drawDrones();
     drawParticles();
+    drawNotifications();
     drawDust();
     drawPerimeterFrame(w, h);
     drawDayProgressBar(w);
@@ -1833,12 +1918,19 @@
   }
 
   function drawPickups() {
-    for (const item of state.pickups) {
-      const bobY = Math.sin(item.bob) * 2.6;
-      const alpha = item.life < 4 ? (Math.sin(item.bob * 5) > 0 ? 1 : 0.35) : 1;
+    const p = state.player;
+    const interactRange = p.radius + 32;
 
-      let color = "#e2a03f";
-      let tag = "F";
+    for (const item of state.pickups) {
+      if (item.collected) continue;
+      // Food objects remain strictly fixed in position (no floating/bobbing)
+      const isFood = item.type === "food";
+      const bobY = isFood ? 0 : Math.sin(item.bob) * 2.6;
+      const alpha = item.life < 4 ? (Math.sin(state.elapsed * 12) > 0 ? 1 : 0.35) : 1;
+
+      const fk = isFood ? (item.foodKind || FOOD_TYPES[0]) : null;
+      let color = fk ? fk.color : "#e2a03f";
+      let tag = fk ? fk.tag : "F";
       if (item.type === "water") {
         color = "#4fb3c8";
         tag = "W";
@@ -1860,16 +1952,50 @@
       ctx.strokeStyle = color;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.roundRect(-11, -11, 22, 22, 4);
+      ctx.roundRect(-13, -11, 26, 22, 4);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = color;
-      ctx.font = "800 12px ui-monospace, Consolas, monospace";
+      ctx.font = isFood ? "800 9px ui-monospace, Consolas, monospace" : "800 12px ui-monospace, Consolas, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(tag, 0, 1);
 
+      // Interaction prompt when player is near a fixed food object
+      if (isFood && state.mode === GAME_STATE.PLAYING) {
+        const dist = Math.hypot(p.x - item.x, p.y - item.y);
+        if (dist <= interactRange) {
+          ctx.fillStyle = "rgba(16, 18, 13, 0.92)";
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(-34, -32, 68, 16, 3);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = "#f5e9c8";
+          ctx.font = "700 9px ui-monospace, Consolas, monospace";
+          ctx.fillText("[E] COLLECT", 0, -24);
+        }
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function drawNotifications() {
+    for (const n of state.notifications) {
+      const alpha = Math.max(0, Math.min(1, n.life / (n.maxLife * 0.45)));
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = "800 11px ui-monospace, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(14, 16, 12, 0.85)";
+      ctx.fillText(n.text, n.x + 1, n.y + 1);
+      ctx.fillStyle = n.color;
+      ctx.fillText(n.text, n.x, n.y);
       ctx.restore();
     }
   }
