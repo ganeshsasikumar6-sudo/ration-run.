@@ -1123,14 +1123,16 @@
     state.elapsed += dt;
     state.score += dt * (3 + state.day) * getActiveLevel().scoreMultiplier;
 
-    state.dayTimer += dt;
-    if (state.dayTimer >= CONFIG.dayDuration) {
-      state.dayTimer -= CONFIG.dayDuration;
-      state.day += 1;
-      state.score += 100;
-      audio.dayUp();
-      spawnDrone();
-      setStatus(`DAY ${String(state.day).padStart(2, "0")} — Sector patrol threat escalated.`);
+    if (!getActiveLevel().isTraining) {
+      state.dayTimer += dt;
+      if (state.dayTimer >= CONFIG.dayDuration) {
+        state.dayTimer -= CONFIG.dayDuration;
+        state.day += 1;
+        state.score += 100;
+        audio.dayUp();
+        spawnDrone();
+        setStatus(`DAY ${String(state.day).padStart(2, "0")} — Sector patrol threat escalated.`);
+      }
     }
 
     if (state.shakeTime > 0) {
@@ -1207,10 +1209,12 @@
     }
 
     const lvl = getActiveLevel();
-    const drainScale = (1 + (state.day - 1) * 0.06) * lvl.rationDrainScale;
-    p.ration = Math.max(0, p.ration - CONFIG.player.rationDrainPerSec * drainScale * dt);
-    if (p.ration <= 0) {
-      p.hp = Math.max(0, p.hp - CONFIG.player.starvationHpDrainPerSec * dt);
+    if (!lvl.isTraining) {
+      const drainScale = (1 + (state.day - 1) * 0.06) * lvl.rationDrainScale;
+      p.ration = Math.max(0, p.ration - CONFIG.player.rationDrainPerSec * drainScale * dt);
+      if (p.ration <= 0) {
+        p.hp = Math.max(0, p.hp - CONFIG.player.starvationHpDrainPerSec * dt);
+      }
     }
 
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
@@ -1262,10 +1266,12 @@
       }
     }
 
-    state.droneTimer -= dt;
-    if (state.droneTimer <= 0) {
-      spawnDrone();
-      state.droneTimer = CONFIG.spawn.droneInterval;
+    if (!getActiveLevel().isTraining) {
+      state.droneTimer -= dt;
+      if (state.droneTimer <= 0) {
+        spawnDrone();
+        state.droneTimer = CONFIG.spawn.droneInterval;
+      }
     }
   }
 
@@ -1591,6 +1597,7 @@
     drawParticles();
     drawNotifications();
     drawDust();
+    drawTrainingGuide(w);
     drawPerimeterFrame(w, h);
     drawDayProgressBar(w);
 
@@ -2295,6 +2302,42 @@
       ctx.fillRect(s.x, s.y, s.size, s.size);
     }
     ctx.globalAlpha = 1;
+  }
+
+  function drawTrainingGuide(w) {
+    if (!getActiveLevel().isTraining || state.mode !== GAME_STATE.PLAYING) return;
+
+    let stepText = "STEP 1/3: Move (WASD/Arrows) near a Food Supply and press [E] to collect.";
+    let accent = "#e2a03f";
+
+    if (state.survivorsRescued >= 1) {
+      stepText = "TRAINING COMPLETE! You collected food, fed a survivor, and reached Rescue.";
+      accent = "#52d18a";
+    } else if (state.escorts.length > 0) {
+      stepText = "STEP 3/3: Escort your survivor into the green RESCUE ZONE helipad!";
+      accent = "#8ef2b8";
+    } else if (state.rationsCollected >= 1) {
+      stepText = "STEP 2/3: Walk to a HUNGRY survivor and press [E] to distribute food.";
+      accent = "#f5d36c";
+    }
+
+    ctx.save();
+    ctx.fillStyle = "rgba(16, 20, 14, 0.88)";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.5;
+    const boxW = 660;
+    const boxX = (w - boxW) * 0.5;
+    ctx.beginPath();
+    ctx.roundRect(boxX, 34, boxW, 28, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accent;
+    ctx.font = "700 12px ui-monospace, Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(stepText, w * 0.5, 48);
+    ctx.restore();
   }
 
   function drawPerimeterFrame(w, h) {
