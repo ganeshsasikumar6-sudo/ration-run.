@@ -208,6 +208,26 @@
           </div>
         </div>
 
+        <!-- Level Complete Overlay -->
+        <div class="overlay hidden" id="levelCompleteOverlay">
+          <div class="panel compact">
+            <p class="eyebrow">EXTRACTION SUCCESSFUL</p>
+            <h2 class="title-sm">LEVEL COMPLETE</h2>
+            <p class="reason" id="levelCompleteSummary">All ration distribution objectives satisfied.</p>
+            <div class="summary-grid">
+              <div><span>SCORE</span><strong id="lcScore">0</strong></div>
+              <div><span>RESCUED</span><strong id="lcRescued">0</strong></div>
+              <div><span>DAYS</span><strong id="lcDays">1</strong></div>
+              <div><span>RATIONS</span><strong id="lcRations">0</strong></div>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="primary-btn" id="nextLevelBtn">NEXT LEVEL</button>
+              <button type="button" class="secondary-btn" id="lcReplayBtn">REPLAY</button>
+              <button type="button" class="secondary-btn" id="lcMenuBtn">MENU</button>
+            </div>
+          </div>
+        </div>
+
         <!-- Game Over Overlay -->
         <div class="overlay hidden" id="gameOverOverlay">
           <div class="panel compact">

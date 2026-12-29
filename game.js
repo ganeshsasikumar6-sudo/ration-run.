@@ -52,6 +52,7 @@
     INSTRUCTIONS: "INSTRUCTIONS",
     PLAYING: "PLAYING",
     PAUSED: "PAUSED",
+    LEVEL_COMPLETE: "LEVEL_COMPLETE",
     GAME_OVER: "GAME_OVER",
   };
 
@@ -61,6 +62,7 @@
       code: "LVL 01",
       name: "TRAINING",
       isTraining: true,
+      rescueGoal: 1,
       startDrones: 1,
       droneSpeedScale: 0.7,
       rationDrainScale: 0.6,
@@ -71,6 +73,7 @@
       id: 1,
       code: "LVL 02",
       name: "DOWNTOWN",
+      rescueGoal: 3,
       startDrones: 3,
       droneSpeedScale: 1.18,
       rationDrainScale: 1.18,
@@ -81,6 +84,7 @@
       id: 2,
       code: "LVL 03",
       name: "BLACKOUT",
+      rescueGoal: 5,
       startDrones: 4,
       droneSpeedScale: 1.35,
       rationDrainScale: 1.35,
@@ -229,7 +233,17 @@
     titleOverlay: document.getElementById("titleOverlay"),
     instructionsOverlay: document.getElementById("instructionsOverlay"),
     pauseOverlay: document.getElementById("pauseOverlay"),
+    levelCompleteOverlay: document.getElementById("levelCompleteOverlay"),
     gameOverOverlay: document.getElementById("gameOverOverlay"),
+
+    nextLevelBtn: document.getElementById("nextLevelBtn"),
+    lcReplayBtn: document.getElementById("lcReplayBtn"),
+    lcMenuBtn: document.getElementById("lcMenuBtn"),
+    levelCompleteSummary: document.getElementById("levelCompleteSummary"),
+    lcScore: document.getElementById("lcScore"),
+    lcRescued: document.getElementById("lcRescued"),
+    lcDays: document.getElementById("lcDays"),
+    lcRations: document.getElementById("lcRations"),
 
     startBtn: document.getElementById("startBtn"),
     instructionsBtn: document.getElementById("instructionsBtn"),
@@ -889,11 +903,37 @@
     setStatus("TERMINATED — Press R or DEPLOY AGAIN for a new run.");
   }
 
+  function completeLevel() {
+    const lvl = getActiveLevel();
+    if (state.score > state.bestScore) {
+      state.bestScore = Math.floor(state.score);
+      saveBestScore(state.bestScore);
+    }
+
+    ui.levelCompleteSummary.textContent = `${lvl.code} ${lvl.name} cleared — ${state.survivorsRescued}/${lvl.rescueGoal} survivors rescued.`;
+    ui.lcScore.textContent = String(Math.floor(state.score));
+    ui.lcRescued.textContent = String(state.survivorsRescued);
+    ui.lcDays.textContent = String(state.day);
+    ui.lcRations.textContent = String(state.rationsCollected);
+    ui.nextLevelBtn.style.display = state.levelIndex < LEVELS.length - 1 ? "inline-flex" : "none";
+
+    setMode(GAME_STATE.LEVEL_COMPLETE);
+    setStatus(`${lvl.code} COMPLETE — Proceed to the next sector or replay.`);
+  }
+
+  function nextLevel() {
+    if (state.levelIndex < LEVELS.length - 1) {
+      selectLevel(state.levelIndex + 1);
+    }
+    startRun();
+  }
+
   function setMode(nextMode) {
     state.mode = nextMode;
     ui.titleOverlay.classList.toggle("hidden", nextMode !== GAME_STATE.TITLE);
     ui.instructionsOverlay.classList.toggle("hidden", nextMode !== GAME_STATE.INSTRUCTIONS);
     ui.pauseOverlay.classList.toggle("hidden", nextMode !== GAME_STATE.PAUSED);
+    ui.levelCompleteOverlay.classList.toggle("hidden", nextMode !== GAME_STATE.LEVEL_COMPLETE);
     ui.gameOverOverlay.classList.toggle("hidden", nextMode !== GAME_STATE.GAME_OVER);
     ui.pauseBtn.textContent = nextMode === GAME_STATE.PAUSED ? "▶" : "II";
     syncHud();
@@ -1010,6 +1050,9 @@
   ui.resumeBtn.addEventListener("click", togglePause);
   ui.pauseRestartBtn.addEventListener("click", startRun);
   ui.pauseMenuBtn.addEventListener("click", openMainMenu);
+  ui.nextLevelBtn.addEventListener("click", nextLevel);
+  ui.lcReplayBtn.addEventListener("click", startRun);
+  ui.lcMenuBtn.addEventListener("click", openMainMenu);
   ui.restartBtn.addEventListener("click", startRun);
   ui.gameOverMenuBtn.addEventListener("click", openMainMenu);
   ui.pauseBtn.addEventListener("click", togglePause);
@@ -1494,7 +1537,13 @@
       p.ration = Math.min(CONFIG.player.maxRation, p.ration + count * 16);
       emitParticles(rz.cx, rz.cy, "#52d18a", 24, 180);
       audio.rescue();
-      setStatus(`EXTRACTION COMPLETE — ${count} survivor${count > 1 ? "s" : ""} rescued (+${count * 250} SCORE)!`);
+
+      const lvl = getActiveLevel();
+      if (state.survivorsRescued >= lvl.rescueGoal) {
+        completeLevel();
+        return;
+      }
+      setStatus(`EXTRACTION COMPLETE — ${state.survivorsRescued}/${lvl.rescueGoal} survivors rescued.`);
     }
   }
 
