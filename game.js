@@ -59,10 +59,11 @@
     {
       id: 0,
       code: "LVL 01",
-      name: "OUTSKIRTS",
-      startDrones: 2,
-      droneSpeedScale: 1.0,
-      rationDrainScale: 1.0,
+      name: "TRAINING",
+      isTraining: true,
+      startDrones: 1,
+      droneSpeedScale: 0.7,
+      rationDrainScale: 0.6,
       maxActiveSurvivors: 2,
       scoreMultiplier: 1.0,
     },
@@ -616,16 +617,26 @@
   }
 
   function seedInitialPickups() {
-    // Hand-placed fixed food supplies & utilities (zero gravity/floating)
-    const fixed = [
-      { type: "food", foodKind: FOOD_TYPES[0], x: 356, y: 368 },
-      { type: "food", foodKind: FOOD_TYPES[1], x: 760, y: 344 },
-      { type: "water", x: 278, y: 210 },
-      { type: "food", foodKind: FOOD_TYPES[2], x: 966, y: 382 },
-      { type: "medkit", x: 604, y: 242 },
-      { type: "food", foodKind: FOOD_TYPES[3], x: 486, y: 350 },
-      { type: "water", x: 278, y: 540 },
-    ];
+    const lvl = getActiveLevel();
+    // Level 1 Training places food supplies in open, accessible roadside spots around the player
+    const fixed = lvl.isTraining
+      ? [
+          { type: "food", foodKind: FOOD_TYPES[0], x: 520, y: 374 },
+          { type: "food", foodKind: FOOD_TYPES[1], x: 724, y: 374 },
+          { type: "food", foodKind: FOOD_TYPES[2], x: 622, y: 276 },
+          { type: "food", foodKind: FOOD_TYPES[3], x: 622, y: 472 },
+          { type: "water", x: 556, y: 332 },
+          { type: "medkit", x: 688, y: 416 },
+        ]
+      : [
+          { type: "food", foodKind: FOOD_TYPES[0], x: 356, y: 368 },
+          { type: "food", foodKind: FOOD_TYPES[1], x: 760, y: 344 },
+          { type: "water", x: 278, y: 210 },
+          { type: "food", foodKind: FOOD_TYPES[2], x: 966, y: 382 },
+          { type: "medkit", x: 604, y: 242 },
+          { type: "food", foodKind: FOOD_TYPES[3], x: 486, y: 350 },
+          { type: "water", x: 278, y: 540 },
+        ];
     for (const item of fixed) {
       state.pickups.push({
         ...item,
@@ -747,10 +758,34 @@
     const lvl = getActiveLevel();
 
     // Reset survivor camp signals according to selected level
-    world.survivorSites.forEach((site, idx) => {
-      site.active = idx < Math.max(2, lvl.maxActiveSurvivors);
-      site.survivor = createSurvivorProfile(idx);
-    });
+    if (lvl.isTraining) {
+      // Training placement: accessible roadside camps with 1-food requirement
+      const trainingCoords = [
+        { x: 438, y: 344 },
+        { x: 804, y: 344 },
+        { x: 194, y: 650 },
+        { x: 816, y: 658 },
+      ];
+      world.survivorSites.forEach((site, idx) => {
+        site.x = trainingCoords[idx].x;
+        site.y = trainingCoords[idx].y;
+        site.active = idx < 2;
+        site.survivor = createSurvivorProfile(idx === 0 ? 0 : 3); // MAYA (1F) & ELENA (1F)
+      });
+    } else {
+      const defaultCoords = [
+        { x: 138, y: 238 },
+        { x: 438, y: 232 },
+        { x: 194, y: 650 },
+        { x: 816, y: 658 },
+      ];
+      world.survivorSites.forEach((site, idx) => {
+        site.x = defaultCoords[idx].x;
+        site.y = defaultCoords[idx].y;
+        site.active = idx < Math.max(2, lvl.maxActiveSurvivors);
+        site.survivor = createSurvivorProfile(idx);
+      });
+    }
 
     seedInitialPickups();
     // Place starting patrol drones based on selected level
@@ -784,7 +819,11 @@
     resetRun();
     const lvl = getActiveLevel();
     setMode(GAME_STATE.PLAYING);
-    setStatus(`${lvl.code} ${lvl.name} — Gather food supplies & escort survivors to the Rescue Zone.`);
+    if (lvl.isTraining) {
+      setStatus("TRAINING — Collect food [E], feed survivors [E], and escort them to the green RESCUE ZONE.");
+    } else {
+      setStatus(`${lvl.code} ${lvl.name} — Gather food supplies & escort survivors to the Rescue Zone.`);
+    }
     canvas.focus();
   }
 
