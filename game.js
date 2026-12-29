@@ -26,6 +26,7 @@
       maxHp: 100,
       maxRation: 100,
       maxStamina: 100,
+      maxFoodInventory: 4,
       maxEscort: 3,
       rationDrainPerSec: 3.1,
       starvationHpDrainPerSec: 8.5,
@@ -193,6 +194,7 @@
     dayValue: document.getElementById("dayValue"),
     rescuedValue: document.getElementById("rescuedValue"),
     foodPacksValue: document.getElementById("foodPacksValue"),
+    mapFoodValue: document.getElementById("mapFoodValue"),
     rationCount: document.getElementById("rationCount"),
     scoreValue: document.getElementById("scoreValue"),
     bestValue: document.getElementById("bestValue"),
@@ -836,7 +838,8 @@
     ui.staminaFill.style.width = `${Math.max(0, (p.stamina / CONFIG.player.maxStamina) * 100)}%`;
     ui.dayValue.textContent = String(state.day).padStart(2, "0");
     ui.rescuedValue.textContent = String(state.survivorsRescued);
-    ui.foodPacksValue.textContent = String(state.foodPacks);
+    ui.foodPacksValue.textContent = `${state.foodPacks}/${CONFIG.player.maxFoodInventory}`;
+    ui.mapFoodValue.textContent = String(state.pickups.filter((item) => item.type === "food").length);
     ui.rationCount.textContent = String(state.rationsCollected);
     ui.scoreValue.textContent = String(Math.floor(state.score)).padStart(4, "0");
     ui.bestValue.textContent = String(state.bestScore).padStart(4, "0");
@@ -1202,13 +1205,17 @@
       const dist = Math.hypot(p.x - item.x, p.y - item.y);
       if (dist <= p.radius + item.radius + 5) {
         if (item.type === "food") {
+          if (state.foodPacks >= CONFIG.player.maxFoodInventory) {
+            setStatus(`Food inventory full (${state.foodPacks}/${CONFIG.player.maxFoodInventory})! Feed a survivor first.`);
+            continue;
+          }
           p.ration = Math.min(CONFIG.player.maxRation, p.ration + 28);
           state.rationsCollected += 1;
           state.foodPacks += 1;
           state.score += Math.round(75 * getActiveLevel().scoreMultiplier);
           emitParticles(item.x, item.y, "#e2a03f", 12, 120);
           audio.pickup();
-          setStatus(`Food supply secured (+1 PACK, +28 RAT). Carrying ${state.foodPacks} pack(s).`);
+          setStatus(`Food supply collected (${state.foodPacks}/${CONFIG.player.maxFoodInventory} PACKS).`);
         } else if (item.type === "water") {
           p.ration = Math.min(CONFIG.player.maxRation, p.ration + 16);
           p.stamina = Math.min(CONFIG.player.maxStamina, p.stamina + 45);
