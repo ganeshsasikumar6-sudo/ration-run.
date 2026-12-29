@@ -1336,7 +1336,10 @@
         m.vy = -Math.abs(m.vy);
       }
 
-      resolveCircleObstacle(p, m);
+      if (resolveCircleObstacle(p, m)) {
+        clampToArena(p);
+        for (const obs of world.obstacles) resolveCircleObstacle(p, obs);
+      }
     }
   }
 
