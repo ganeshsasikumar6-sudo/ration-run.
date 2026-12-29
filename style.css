@@ -725,6 +725,24 @@ kbd {
   gap: 10px;
 }
 
+/* Victory / Game Completion Screen */
+.victory-overlay {
+  background:
+    radial-gradient(circle at 50% 35%, rgba(44, 72, 48, 0.72) 0%, rgba(10, 14, 10, 0.9) 100%);
+}
+
+.victory-panel {
+  border-color: #52d18a;
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(82, 209, 138, 0.22);
+}
+
+.victory-title {
+  color: #8ef2b8;
+  letter-spacing: 0.12em;
+}
+
 .primary-btn,
 .secondary-btn {
   appearance: none;
